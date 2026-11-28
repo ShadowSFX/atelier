@@ -112,8 +112,27 @@ export class HostCore {
     return this.claudeExe;
   }
 
-  static async start(opts: HostOptions): Promise<HostCore> {
-    const { userData } = opts;
+  /** Views other than the window (remote clients) that get the host's events. */
+  private readonly listeners = new Set<HostEmit>();
+
+  /** Gets every host event (a remote client); returns the unsubscription. */
+  subscribe(listener: HostEmit): () => void {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  }
+
+  static async start(given: HostOptions): Promise<HostCore> {
+    const { userData } = given;
+    // Every event goes to the window and to the other views (remote clients).
+    // eslint-disable-next-line prefer-const
+    let self: HostCore;
+    const opts: HostOptions = {
+      ...given,
+      emit: (channel, ...args) => {
+        given.emit(channel, ...args);
+        for (const l of self?.listeners ?? []) l(channel, ...args);
+      },
+    };
     const workspace = new WorkspaceService(
       new JsonStore<Workspace>(join(userData, 'workspace.json'), parseWorkspace),
       opts.emit,
@@ -139,8 +158,6 @@ export class HostCore {
 
     // The services reference each other (the hub reads terminals, the PTYs need hub tokens): `self` is the host
     // once constructed, before any callback can run.
-    // eslint-disable-next-line prefer-const
-    let self: HostCore;
     const delivery = new Delivery({
       peersOf: (projectId) => {
         const project = workspace.get().projects.find((p) => p.id === projectId);

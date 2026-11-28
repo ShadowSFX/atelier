@@ -7,6 +7,7 @@ import type { MovePlan, MoveProgress } from './move';
 import type { ClaudeUsage } from './usage';
 import type { ClaudeSessionRef, Workspace } from './workspace';
 import type { WorkspaceOp } from './workspaceSync';
+import type { RemoteAdminStatus } from './remote';
 
 /**
  * The IPC contract between the renderer and the processes behind it.
@@ -264,6 +265,16 @@ export interface ClientInvoke {
   'update:check': () => void;
   /** Copies Atelier to the user's programs folder and restarts from there (resolves only when it failed). */
   'app:install': () => { ok: false; error: string };
+
+  // ───────────── Remote access to this computer's host (managed only from here) ─────────────
+  'remote:status': () => RemoteAdminStatus;
+  'remote:configure': (patch: { enabled?: boolean; bind?: string; port?: number }) => RemoteAdminStatus;
+  /** A new password: every device has to sign in again. */
+  'remote:set-password': (password: string) => RemoteAdminStatus;
+  'remote:revoke': (deviceId: string) => RemoteAdminStatus;
+  'remote:kick': (clientId: string) => RemoteAdminStatus;
+  /** Windows: lets the port through the firewall (asks for elevation once). */
+  'remote:open-firewall': () => boolean;
 }
 
 /**
@@ -321,6 +332,12 @@ export const CLIENT_INVOKE = {
   'app:ready-to-quit': true,
   'update:check': true,
   'app:install': true,
+  'remote:status': true,
+  'remote:configure': true,
+  'remote:set-password': true,
+  'remote:revoke': true,
+  'remote:kick': true,
+  'remote:open-firewall': true,
 } as const satisfies Record<keyof ClientInvoke, true>;
 
 /** Handler map for a set of channels (sync or async). */
@@ -372,6 +389,8 @@ export interface ClientEvents {
   'update:status': (s: UpdateStatus) => void;
   /** The user clicked a desktop notification of this terminal. */
   'notify:activate': (terminalId: string) => void;
+  /** Remote access to this computer changed (a client connected, a device was revoked…). */
+  'remote:changed': (s: RemoteAdminStatus) => void;
 }
 
 export type Events = HostEvents & ClientEvents;
@@ -396,6 +415,7 @@ export const CLIENT_EVENTS = {
   'gpu:restored': true,
   'update:status': true,
   'notify:activate': true,
+  'remote:changed': true,
 } as const satisfies Record<keyof ClientEvents, true>;
 
 /** Emits a host event to the views attached to the host. */

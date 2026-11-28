@@ -10,11 +10,13 @@ import { QUIT_KILL_WAIT_MS } from '@shared/constants';
 import { resolveLang } from '@shared/i18n';
 import { parseSettings, type Settings } from '@shared/settings';
 import { HostCore } from '../host/HostCore';
+import { RemoteServer } from '../host/remote/RemoteServer';
 import { JsonStore } from '../host/store/JsonStore';
 import { applyLoginItem, BACKGROUND_ARG, BackgroundTray } from './background';
 import { ClipboardService } from './clipboard';
 import { acquireHostLock, forwardToHost, hostLockPath, type Forwarded } from './hostLock';
 import { installCopy, installState, launchInstalled } from './install';
+import { openFirewall } from './firewall';
 import { HostRouter } from './HostRouter';
 import { handle, send, setTrustedOrigin } from './ipc';
 import { log } from './log';
@@ -132,6 +134,27 @@ async function main(): Promise<void> {
   if (process.env.ATELIER_USER_DATA) (globalThis as Record<string, unknown>).__atelierHost = host;
   const router = new HostRouter(host);
   router.register();
+
+  // ───────────── Remote access to this host ─────────────
+  const remote = new RemoteServer({
+    host,
+    dir: join(userData, 'remote'),
+    hostInfo: () => ({
+      name: hostname(),
+      hostname: hostname(),
+      platform: process.platform,
+      home: homedir(),
+      version: app.getVersion(),
+    }),
+    changed: () => send(win, 'remote:changed', remote.status()),
+  });
+  // End-to-end and packaged checks (a throwaway profile only) turn it on with a known password.
+  const testListen = process.env.ATELIER_USER_DATA ? process.env.ATELIER_REMOTE_LISTEN : undefined;
+  if (testListen && process.env.ATELIER_REMOTE_PASSWORD) {
+    const [bind, port] = testListen.split(/:(?=\d+$)/);
+    await remote.setPassword(process.env.ATELIER_REMOTE_PASSWORD);
+    await remote.configure({ enabled: true, bind: bind || '127.0.0.1', port: Number(port) || 0 });
+  } else await remote.start();
   const updater = startUpdater((s) => send(win, 'update:status', s));
 
   // ───────────── Window, tray ─────────────
@@ -215,6 +238,7 @@ async function main(): Promise<void> {
     if (quitting) return;
     quitting = true;
     settings.flushPending();
+    remote.stop();
     const stopped = host.stop();
     notifier.closeAll();
     tray.hide();
@@ -283,11 +307,24 @@ async function main(): Promise<void> {
   handle('app:closing-ack', () => void (closeAcked = true));
   handle('app:ready-to-quit', (restart) => finishQuit(restart === true));
   handle('update:check', () => updater.check());
+  handle('remote:status', () => remote.status());
+  handle('remote:configure', (patch) =>
+    remote.configure({
+      ...(typeof patch?.enabled === 'boolean' ? { enabled: patch.enabled } : {}),
+      ...(typeof patch?.bind === 'string' ? { bind: patch.bind } : {}),
+      ...(typeof patch?.port === 'number' ? { port: patch.port } : {}),
+    }),
+  );
+  handle('remote:set-password', (pw) => remote.setPassword(pw));
+  handle('remote:revoke', (id) => remote.revoke(String(id)));
+  handle('remote:kick', (id) => remote.kick(String(id)));
+  handle('remote:open-firewall', () => openFirewall(remote.status().config.port));
   handle('app:install', async () => {
     if (installState().state !== 'available') return { ok: false, error: 'unsupported' };
     // Everything on disk first (the host saves the screens as it stops the shells), then copy and hand over.
     quitting = true;
     settings.flushPending();
+    remote.stop();
     await Promise.race([host.stop(), new Promise((r) => setTimeout(r, QUIT_KILL_WAIT_MS))]);
     try {
       const exe = installCopy(dataInfo.dir, APP_ID);

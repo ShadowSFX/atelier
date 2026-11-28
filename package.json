@@ -29,6 +29,8 @@
     "electron-updater": "6.8.11",
     "koffi": "3.3.8",
     "node-pty": "1.1.0",
+    "selfsigned": "5.5.0",
+    "ws": "8.23.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
@@ -39,6 +41,7 @@
     "@types/node": "24.19.2",
     "@types/react": "19.3.1",
     "@types/react-dom": "19.3.0",
+    "@types/ws": "8.18.2",
     "@vitejs/plugin-react": "6.3.0",
     "@xterm/addon-clipboard": "0.2.0",
     "@xterm/addon-fit": "0.11.0",
