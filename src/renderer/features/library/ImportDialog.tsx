@@ -4,6 +4,7 @@ import type { ScanItem } from '@shared/ipc';
 import { joinPath } from '@shared/move';
 import { Button, cx } from '../../components/Button';
 import { api } from '../../lib/api';
+import { pickHostFolder } from '../../state/files';
 import { toast, useApp, useT } from '../../state/app';
 import { op, useLibrary, useLibraryView } from '../../state/library';
 import { newId } from '../../state/workspace';
@@ -51,7 +52,7 @@ function Scan() {
   }, []);
 
   const pick = async () => {
-    const p = await api.invoke('dialog:pick-folder', tr('library.scanPick'));
+    const p = await pickHostFolder(tr('library.scanPick'));
     if (p) setDir(p);
   };
 

@@ -12,6 +12,7 @@ import { baseName } from '@shared/workspace';
 import { isValidFolderName, joinPath, type MovePlan, type MoveWarning } from '@shared/move';
 import { Button, cx } from '../../components/Button';
 import { api } from '../../lib/api';
+import { pickHostFolder } from '../../state/files';
 import { bytes } from '../../lib/format';
 import { useT } from '../../state/app';
 import { CLAUDE_LABEL } from '../../components/ClaudeGlyph';
@@ -120,7 +121,7 @@ function Dialog({ entryId }: { entryId: string }) {
   const finished = mine && ['done', 'failed', 'cancelled'].includes(mine.phase);
 
   const pickOther = async () => {
-    const p = await api.invoke('dialog:pick-folder', tr('move.pickTitle'));
+    const p = await pickHostFolder(tr('move.pickTitle'));
     if (p) setFolder(p);
   };
   const start = async () => {

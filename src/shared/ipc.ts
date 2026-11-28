@@ -7,6 +7,7 @@ import type { MovePlan, MoveProgress } from './move';
 import type { ClaudeUsage } from './usage';
 import type { ClaudeSessionRef, Workspace } from './workspace';
 import type { WorkspaceOp } from './workspaceSync';
+import type { FsListing, FsRoot, MkdirResult } from './files';
 import type {
   ConnectAnswer,
   ConnectionState,
@@ -187,6 +188,17 @@ export interface HostInvoke {
   /** True when the terminal runs something besides its shell (used to confirm closing). */
   'pty:busy': (terminalIds: string[]) => string[];
   'fs:info': (path: string) => PathInfo;
+  /** Where to start browsing the host's folders: home, desktop, drives. */
+  'fs:roots': () => FsRoot[];
+  /** A folder's subfolders (and files with `files`). */
+  'fs:list': (dir: string, opts?: { files?: boolean; hidden?: boolean; filter?: string }) => FsListing;
+  /** A new folder (a new project's) on the host. */
+  'fs:mkdir': (parent: string, name: string) => MkdirResult;
+  /** A file a remote window drops or pastes: written in chunks into the host's uploads folder. */
+  'upload:begin': (name: string, size: number) => { id: string; path: string };
+  'upload:chunk': (id: string, base64: string) => void;
+  /** Resolves to the file's path on the host. */
+  'upload:end': (id: string) => string;
   'snapshot:delete': (terminalId: string) => void;
   'window:set-visible-stats': (projectPath: string | null, terminalIds: string[]) => void;
   'claude:deliver-now': (terminalId: string) => void;
@@ -293,6 +305,11 @@ export interface ClientInvoke {
   'remote:connection': () => ConnectionState;
   'remote:hosts': () => SavedHostView[];
   'remote:forget': (id: string) => SavedHostView[];
+  /**
+   * Files of this computer (dropped, pasted) as the window's host sees them: the same paths here, copies in the host's
+   * uploads folder when the window shows another computer. Folders can't be sent (null in their place).
+   */
+  'files:to-host': (paths: string[]) => (string | null)[];
   /** A desktop notification of this computer's terminals was clicked while remote: the terminal to show. */
   'app:take-activation': () => string | null;
 }
@@ -312,6 +329,12 @@ export const HOST_INVOKE = {
   'pty:kill': true,
   'pty:busy': true,
   'fs:info': true,
+  'fs:roots': true,
+  'fs:list': true,
+  'fs:mkdir': true,
+  'upload:begin': true,
+  'upload:chunk': true,
+  'upload:end': true,
   'snapshot:delete': true,
   'window:set-visible-stats': true,
   'claude:deliver-now': true,
@@ -365,6 +388,7 @@ export const CLIENT_INVOKE = {
   'remote:hosts': true,
   'remote:forget': true,
   'app:take-activation': true,
+  'files:to-host': true,
 } as const satisfies Record<keyof ClientInvoke, true>;
 
 /** Handler map for a set of channels (sync or async). */

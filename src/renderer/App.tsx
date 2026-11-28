@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ConnectDialog } from './features/remote/ConnectDialog';
 import { ConnectionBar } from './features/remote/ConnectionBar';
+import { FolderPicker } from './features/files/FolderPicker';
 import { cx } from './components/Button';
 import { ContextMenu } from './components/ContextMenu';
 import { DialogHost, Toasts } from './components/Overlays';
@@ -186,6 +187,7 @@ export function App() {
       <ImportDialog />
       <ConnectDialog />
       <ConnectionBar />
+      <FolderPicker />
       <DialogHost />
       <ContextMenu />
       <Toasts />

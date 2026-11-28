@@ -19,6 +19,7 @@ import type { LibraryEntry } from '@shared/library';
 import { isSessionId, launcher, type LauncherId } from '@shared/launchers';
 import { applyWorkspaceOps, diffWorkspace, withViewState, type WorkspaceOp } from '@shared/workspaceSync';
 import { api } from '../lib/api';
+import { pickHostFolder } from './files';
 import { disposeTerminal, focusTerminal, startTerminal } from '../terminal/registry';
 import { confirmDialog, t, toast, useApp } from './app';
 import { entryById, op, openLibrary, useLibrary } from './library';
@@ -210,7 +211,7 @@ export async function openFromLibrary(id: string, atIndex?: number, known?: Libr
 }
 
 export async function pickAndAddProject(): Promise<void> {
-  const path = await api.invoke('dialog:pick-folder', t('projects.addTitle'));
+  const path = await pickHostFolder(t('projects.addTitle'));
   if (path) await addProject(path);
 }
 

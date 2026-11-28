@@ -1,0 +1,126 @@
+/* The folder picker over the window's host (another computer). Colors only from tokens.css. */
+
+.picker {
+  width: min(640px, calc(100vw - 48px));
+}
+.body {
+  display: grid;
+  gap: 12px;
+  padding: 20px 24px 16px;
+}
+.roots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.root {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--fs-caption);
+}
+.root:hover {
+  background: var(--bg-hover);
+  color: var(--fg-1);
+}
+.rootOn {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.crumbs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  overflow: hidden;
+  font: var(--fs-body) var(--font-mono);
+}
+.crumb {
+  flex: none;
+  max-width: 180px;
+  overflow: hidden;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: var(--fg-2);
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crumb:hover {
+  background: var(--bg-hover);
+  color: var(--fg-1);
+}
+.crumbLast {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+.sep {
+  flex: none;
+  color: var(--fg-3);
+}
+/* Folders as a plain list: the path is what matters, not cards. */
+.list {
+  height: 320px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--bg-content);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-1);
+  text-align: left;
+}
+.row:hover {
+  background: var(--bg-hover);
+}
+.row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.rowOn {
+  background: var(--bg-selected);
+}
+.rowIcon {
+  flex: none;
+  color: var(--fg-3);
+}
+.rowName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.note {
+  padding: 12px;
+  color: var(--fg-3);
+}
+.chosen {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-2);
+  font: var(--fs-caption) var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

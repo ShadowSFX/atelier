@@ -1,3 +1,4 @@
+import { refuseLocalFolder, revealFolder } from '../../state/files';
 import {
   Add16Regular,
   Archive16Regular,
@@ -202,7 +203,7 @@ export function entryMenu(ids: string[], x: number, y: number): void {
     items.push({
       label: t('projects.reveal'),
       icon: <FolderOpen16Regular />,
-      run: () => void api.invoke('shell:open-path', one.path),
+      run: () => revealFolder(one.path),
     });
   if (one && open)
     items.push({
@@ -303,14 +304,14 @@ function FolderRow({ path, id, free, total }: { path: string; id: string; free?:
       type="button"
       className={cx(s.navItem, s.folderItem, drop && s.navDrop)}
       title={path}
-      onClick={() => void api.invoke('shell:open-path', path)}
+      onClick={() => revealFolder(path)}
       onContextMenu={(e) => {
         e.preventDefault();
         openMenu(e.clientX, e.clientY, [
           {
             label: tr('projects.reveal'),
             icon: <FolderOpen16Regular />,
-            run: () => void api.invoke('shell:open-path', path),
+            run: () => revealFolder(path),
           },
           'separator',
           {
@@ -689,6 +690,7 @@ export function LibraryView() {
         if (!e.dataTransfer.files.length) return;
         e.preventDefault();
         // Folders dropped here join the library (in the collection on screen) without opening.
+        if (refuseLocalFolder()) return;
         const paths = [...e.dataTransfer.files].map((f) => api.pathForFile(f)).filter(Boolean);
         const collectionId = v.scope.kind === 'collection' ? v.scope.id : null;
         void api.invoke('library:add', paths, collectionId);

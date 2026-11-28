@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join, relative, resolve, sep } from 'node:path';
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 
 /** The renderer's inspection hook (src/renderer/terminal/registry.ts), as seen from page.evaluate. */
@@ -109,6 +109,37 @@ test('connect to another Atelier, work on its terminals, come back to this one',
   await waitText(A.page, termA!, /REMOTE-on-A/); // typed in B, ran on A
   // The status bar shows A's figures (A samples them while a remote client looks).
   await expect(B.page.locator('footer').getByText(/^CPU$/)).toBeVisible({ timeout: 15_000 });
+
+  // ── A new project on A, from B: A's folders in the picker, a new folder there, opened as a project.
+  await B.page.getByRole('button', { name: /^(Agregar proyecto|Add project)/ }).click();
+  const picker = B.page.getByRole('dialog');
+  await expect(picker.getByText(/Elegir una carpeta en|Choose a folder on/)).toBeVisible();
+  // It starts at A's home: down to the test's folder, one double-click per level.
+  for (const part of relative(homedir(), base).split(sep)) {
+    // A folder can hold thousands (Temp): the filter narrows it on A before the list is cut.
+    await picker.getByRole('textbox').fill(part);
+    await picker.getByRole('option', { name: part, exact: true }).dblclick();
+  }
+  await expect(picker.getByRole('option', { name: 'host-proj', exact: true })).toBeVisible();
+  await picker.getByRole('button', { name: /Nueva carpeta|New folder/ }).click();
+  const prompt = B.page.getByRole('dialog').filter({ hasText: /Nombre de la carpeta nueva|New folder name/ });
+  await prompt.getByRole('textbox').fill('made-from-B');
+  await prompt.getByRole('textbox').press('Enter');
+  await picker.getByRole('button', { name: /Elegir «made-from-B»|Choose “made-from-B”/ }).click();
+  await expect(B.page.getByRole('tab', { name: 'made-from-B' })).toBeVisible({ timeout: 30_000 });
+  expect(existsSync(join(base, 'made-from-B'))).toBe(true); // made by A, in A's folders
+  // A sees the new project too: one workspace, two windows.
+  await expect(A.page.getByRole('tab', { name: 'made-from-B' })).toBeVisible({ timeout: 30_000 });
+
+  // ── A file of B dropped or pasted into A's terminal: copied to A first.
+  const local = join(base, 'from-b.txt');
+  writeFileSync(local, 'hello from B');
+  const [sent] = (await B.page.evaluate(
+    (p) => window.atelier.invoke('files:to-host', [p]),
+    local,
+  )) as string[];
+  expect(sent).toContain(join(dataA, 'uploads'));
+  expect(readFileSync(sent!, 'utf8')).toBe('hello from B');
 
   // ── Back to this computer: B's own project and shell, as they were.
   await chip(B.page).click();

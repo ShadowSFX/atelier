@@ -22,6 +22,7 @@ import { HostRouter } from './HostRouter';
 import { RemoteConnection } from './remote/connection';
 import { SavedHosts, viewOf } from './remote/hosts';
 import { LocalNotices } from './remote/localNotices';
+import { uploadFile } from './remote/upload';
 import { handle, send, setTrustedOrigin } from './ipc';
 import { log } from './log';
 import { Notifier, registerAppId } from './notifier';
@@ -296,8 +297,10 @@ async function main(): Promise<void> {
     requestQuit();
   });
   /** `restart`: the user chose "Restart" on a downloaded update. A plain quit installs it too, silently. */
-  const finishQuit = (restart: boolean) => {
-    if (quitting) return;
+  /** Shells, hub and stores stopped: the process may exit. */
+  let shutDown = false;
+  /** Everything the host runs is stopped one shell at a time (or after QUIT_KILL_WAIT_MS). */
+  const shutdown = (): Promise<void> => {
     quitting = true;
     settings.flushPending();
     remote.stop();
@@ -305,15 +308,31 @@ async function main(): Promise<void> {
     notifier.closeAll();
     tray.hide();
     hostLock.release();
+    return Promise.race([stopped, new Promise<void>((r) => setTimeout(r, QUIT_KILL_WAIT_MS))]);
+  };
+  const finishQuit = (restart: boolean) => {
+    if (quitting) return;
     // Windows kills the shells one at a time (PtyManager.ptyQueue): the window goes now, the process once they are
     // gone (or after QUIT_KILL_WAIT_MS).
     win?.hide();
-    void Promise.race([stopped, new Promise((r) => setTimeout(r, QUIT_KILL_WAIT_MS))]).then(() => {
+    void shutdown().then(() => {
+      shutDown = true;
       updater.apply(restart);
       win?.destroy();
       app.quit();
     });
   };
+  // Any other way out (the window destroyed, a crashed page, the system) stops the shells the same way first:
+  // ConPTY shells killed all at once by the process exiting can hang it (see PtyManager.ptyQueue).
+  app.on('will-quit', (e) => {
+    if (shutDown) return;
+    e.preventDefault();
+    if (quitting) return; // finishQuit is on it
+    void shutdown().then(() => {
+      shutDown = true;
+      app.quit();
+    });
+  });
   app.on('window-all-closed', () => app.quit());
 
   // ───────────── IPC ─────────────
@@ -395,6 +414,16 @@ async function main(): Promise<void> {
     savedHosts.forget(String(id));
     return savedHosts.list().map(viewOf);
   });
+  handle('files:to-host', async (paths) => {
+    const list = (Array.isArray(paths) ? paths : [])
+      .filter((p): p is string => typeof p === 'string')
+      .slice(0, 50);
+    const client = connection.remote();
+    if (!client) return list;
+    const out: (string | null)[] = [];
+    for (const p of list) out.push(await uploadFile(client, p).catch(() => null));
+    return out;
+  });
   handle('app:take-activation', () => {
     const id = pendingActivation;
     pendingActivation = null;
@@ -425,6 +454,7 @@ async function main(): Promise<void> {
       tray.hide();
       hostLock.release();
       launchInstalled(exe);
+      shutDown = true;
       win?.destroy();
       app.quit();
       return { ok: false, error: 'restarting' };

@@ -15,6 +15,6 @@ describe('ipc scope', () => {
 
   it('keeps window, dialog and clipboard channels on the client', () => {
     for (const k of Object.keys(CLIENT_INVOKE))
-      expect(k).toMatch(/^(app|settings|clipboard|dialog|shell|window|notify|update|remote|host):/);
+      expect(k).toMatch(/^(app|settings|clipboard|dialog|shell|window|notify|update|remote|host|files):/);
   });
 });

@@ -1,3 +1,4 @@
+import { refuseLocalFolder, revealFolder } from '../../state/files';
 import { HostChip } from '../remote/HostChip';
 import {
   Add16Regular,
@@ -53,7 +54,7 @@ function projectMenu(p: Project, x: number, y: number): void {
     {
       label: t('projects.reveal'),
       icon: <FolderOpen16Regular />,
-      run: () => void api.invoke('shell:open-path', p.path),
+      run: () => revealFolder(p.path),
     },
     'separator',
     {
@@ -169,7 +170,8 @@ export function TitleBar() {
       // A library card dropped on the tabs opens there (or moves its tab there when it is already open).
       void openFromLibrary(fromLibrary, dropIndex ?? projects.length);
     } else {
-      // A folder dropped from the file manager becomes a project.
+      // A folder dropped from the file manager becomes a project (one of this computer's: only when working here).
+      if (e.dataTransfer.files.length && refuseLocalFolder()) return setDropIndex(null);
       for (const f of e.dataTransfer.files) {
         const path = api.pathForFile(f);
         if (path) void addProject(path);

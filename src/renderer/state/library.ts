@@ -11,6 +11,7 @@ import {
 } from '@shared/library';
 import { joinPath, type MoveProgress } from '@shared/move';
 import { api } from '../lib/api';
+import { pickHostFolder } from './files';
 import { restartTerminal } from '../terminal/registry';
 import { confirmDialog, promptDialog, t, toast } from './app';
 import {
@@ -308,12 +309,12 @@ export async function removeCollectionFlow(id: string): Promise<void> {
 }
 
 export async function addLibraryFolderFlow(): Promise<void> {
-  const path = await api.invoke('dialog:pick-folder', t('library.folderPick'));
+  const path = await pickHostFolder(t('library.folderPick'));
   if (path) void op({ op: 'folderAdd', id: newId('f'), path });
 }
 
 export async function locateFlow(e: LibraryEntry): Promise<void> {
-  const path = await api.invoke('dialog:pick-folder', t('library.locateTitle', e.name));
+  const path = await pickHostFolder(t('library.locateTitle', e.name));
   if (!path) return;
   const found = await api.invoke('library:locate', e.id, path);
   if (!found) toast(t('library.locateFailed'), 'error');

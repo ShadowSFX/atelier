@@ -1,3 +1,4 @@
+import { refuseLocalFolder } from '../../state/files';
 import {
   Dismiss12Regular,
   FolderAdd16Regular,
@@ -186,6 +187,7 @@ function NoProject() {
       onDragLeave={() => setOver(false)}
       onDrop={(e) => {
         setOver(false);
+        if (e.dataTransfer.files.length && refuseLocalFolder()) return;
         for (const f of e.dataTransfer.files) {
           const path = api.pathForFile(f);
           if (path) void addProject(path);

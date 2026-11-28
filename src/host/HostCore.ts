@@ -24,6 +24,7 @@ import { JsonStore } from './store/JsonStore';
 import { SnapshotStore } from './store/snapshots';
 import { TerminalHub, type ViewPort } from './terminals/TerminalHub';
 import { WorkspaceService } from './workspace/WorkspaceService';
+import { FsService } from './fs/FsService';
 
 export interface HostOptions {
   /** Where the host keeps its stores (workspace, snapshots, library, shell scripts, Claude files). */
@@ -62,6 +63,7 @@ export class HostCore {
   readonly terminals: TerminalHub;
   readonly stats: StatsService;
   readonly handlers: Handlers<HostInvoke>;
+  readonly fs: FsService;
   private hubReady = false;
   /** Quitting: shells dying now must not read as Claude sessions ending, and saves are ignored. */
   private frozen = false;
@@ -97,6 +99,7 @@ export class HostCore {
     this.terminals = parts.terminals;
     this.stats = parts.stats;
     this.hubReady = parts.hubReady;
+    this.fs = new FsService(join(opts.userData, 'uploads'));
     this.handlers = { ...this.coreHandlers(), ...libraryHandlers };
   }
 
@@ -271,6 +274,7 @@ export class HostCore {
 
   /** Once the first view is up: closed projects keep their snapshots, the library starts its background work. */
   startBackground(): void {
+    this.fs.cleanup();
     this.snapshots.prune(
       new Set([
         ...this.workspace.get().projects.flatMap((p) => p.terminals.map((t) => t.id)),
@@ -366,6 +370,12 @@ export class HostCore {
           return { exists: false, isDirectory: false };
         }
       },
+      'fs:roots': () => this.fs.roots(),
+      'fs:list': (dir, opts) => this.fs.list(dir, opts ?? {}),
+      'fs:mkdir': (parent, name) => this.fs.mkdir(parent, name),
+      'upload:begin': (name, size) => this.fs.uploadBegin(name, size),
+      'upload:chunk': (id, data) => this.fs.uploadChunk(id, data),
+      'upload:end': (id) => this.fs.uploadEnd(id),
       'snapshot:delete': (id) => this.snapshots.delete(id),
       'window:set-visible-stats': (path, ids) => this.stats.watch(path, ids),
       'claude:deliver-now': (id) => this.delivery.flush(id, true),

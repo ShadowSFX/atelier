@@ -14,6 +14,7 @@ import { quotePaths, type ShellKind } from '@shared/shell';
 import { api, ptyPort } from '../lib/api';
 import { confirmDialog, openMenu, t, toast, useApp } from '../state/app';
 import { applyTerminalState, patchRuntime, runtimeOf, useRuntime } from '../state/runtime';
+import { filesToHost } from '../state/files';
 import { endClaudeSession, findTerminal, terminalWithSession } from '../state/workspace';
 import { appShortcut, runShortcut } from './shortcuts';
 import { terminalTheme } from './theme';
@@ -541,6 +542,11 @@ export class TerminalController {
     ptyPort.post({ t: 'input', id: this.id, d });
   }
 
+  /** Paths as the shell takes them (quoted for its kind). */
+  private pastePaths(paths: string[]): void {
+    if (paths.length > 0) this.pasteText(quotePaths(paths, this.kind, this.distro));
+  }
+
   /** Types text as a paste (bracketed when the program asked for it). */
   pasteText(text: string): void {
     this.term.paste(text);
@@ -558,8 +564,9 @@ export class TerminalController {
   /** Ctrl+V: files → their quoted paths; an image → the path of its saved PNG; text → text (multi-line guard). */
   async paste(asPath = false): Promise<void> {
     const c = await api.invoke('clipboard:read-paste');
-    if (c.kind === 'files') return this.pasteText(quotePaths(c.paths, this.kind, this.distro));
-    if (c.kind === 'image') return this.pasteText(quotePaths([c.path], this.kind, this.distro));
+    // Files and images are this computer's: on another computer they are sent there first.
+    if (c.kind === 'files') return this.pastePaths(await filesToHost(c.paths));
+    if (c.kind === 'image') return this.pastePaths(await filesToHost([c.path]));
     if (c.kind === 'empty') return toast(t('term.nothingToPaste'));
     let text = c.text.replace(/\r\n?/g, '\n');
     if (asPath)
@@ -590,7 +597,7 @@ export class TerminalController {
     e.preventDefault();
     e.stopPropagation();
     const paths = files.map((f) => api.pathForFile(f)).filter(Boolean);
-    if (paths.length > 0) this.pasteText(quotePaths(paths, this.kind, this.distro));
+    if (paths.length > 0) this.pastePaths(await filesToHost(paths));
   }
 
   // ───────────── Keyboard ─────────────
