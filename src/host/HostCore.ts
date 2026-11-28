@@ -1,0 +1,355 @@
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import type { Handlers, HostEmit, HostInvoke } from '@shared/ipc';
+import type { Settings } from '@shared/settings';
+import { liveUsage, type ClaudeUsage } from '@shared/usage';
+import { isSessionId, parseWorkspace, type Workspace } from '@shared/workspace';
+import { claudeRunner, createResumePreparer, type ResumePlan } from './claude/background';
+import { writeClaudeFiles, type ClaudeFiles } from './claude/integration';
+import { claudeConfigDir, hasConversation, listClaudeSessions } from './claude/sessions';
+import { UsageService } from './claude/usage';
+import { Delivery } from './hub/Delivery';
+import { HubServer } from './hub/HubServer';
+import { startLibrary, type LibraryChannels } from './library/LibraryHost';
+import type { LibraryService } from './library/LibraryService';
+import type { Mover } from './library/move';
+import { log } from './log';
+import { ProfileRegistry, which } from './pty/profiles';
+import { baseEnv, PtyManager, type PtyPort } from './pty/PtyManager';
+import { installShellScripts } from './shell/integration';
+import { StatsService } from './stats/StatsService';
+import { JsonStore } from './store/JsonStore';
+import { SnapshotStore } from './store/snapshots';
+
+export interface HostOptions {
+  /** Where the host keeps its stores (workspace, snapshots, library, shell scripts, Claude files). */
+  userData: string;
+  /** The executable that runs the Claude agent scripts as node (ELECTRON_RUN_AS_NODE=1). */
+  execPath: string;
+  /** The app's root (the agent scripts are `<appPath>/out/main/agent-*.js`). */
+  appPath: string;
+  /** The settings the host acts on (shell profile, powerline prompt, Claude hub). */
+  settings: () => Settings;
+  lang: () => 'es' | 'en';
+  /** Folders a move must never touch besides the host's own (the app's and data folders). */
+  protectedPaths: () => string[];
+  /** Memory used by the app's processes, in bytes. */
+  appMemory?: () => number;
+  /** Delivers a host event to the attached views. */
+  emit: HostEmit;
+  /** A view is attached (asking it for a terminal's text makes sense). */
+  hasView: () => boolean;
+  /** A terminal's shell exited or was killed. */
+  onTerminalGone?: (terminalId: string) => void;
+}
+
+/**
+ * Atelier's core: terminals, the Claude hub, the project library and the stores, with no Electron in it. The window
+ * (and later remote clients) are views of it: they call `handlers` and receive its events.
+ */
+export class HostCore {
+  readonly workspace: JsonStore<Workspace>;
+  readonly snapshots: SnapshotStore;
+  readonly usage: UsageService;
+  readonly profiles: ProfileRegistry;
+  readonly delivery: Delivery;
+  readonly hub: HubServer;
+  readonly ptys: PtyManager;
+  readonly stats: StatsService;
+  readonly handlers: Handlers<HostInvoke>;
+  private hubReady = false;
+  /** Quitting: shells dying now must not read as Claude sessions ending, and saves are ignored. */
+  private frozen = false;
+  private claudeExe: string | null | undefined;
+  private claudeCheckedAt = 0;
+  private readonly readRequests = new Map<number, (text: string | null) => void>();
+  private nextRead = 1;
+
+  private constructor(
+    private readonly opts: HostOptions,
+    readonly library: LibraryService,
+    readonly mover: Mover,
+    libraryHandlers: Handlers<LibraryChannels>,
+    parts: {
+      profiles: ProfileRegistry;
+      workspace: JsonStore<Workspace>;
+      snapshots: SnapshotStore;
+      usage: UsageService;
+      delivery: Delivery;
+      hub: HubServer;
+      ptys: PtyManager;
+      stats: StatsService;
+      hubReady: boolean;
+    },
+  ) {
+    this.profiles = parts.profiles;
+    this.workspace = parts.workspace;
+    this.snapshots = parts.snapshots;
+    this.usage = parts.usage;
+    this.delivery = parts.delivery;
+    this.hub = parts.hub;
+    this.ptys = parts.ptys;
+    this.stats = parts.stats;
+    this.hubReady = parts.hubReady;
+    this.handlers = { ...this.coreHandlers(), ...libraryHandlers };
+  }
+
+  /** Claude Code's executable; not finding it is asked again after a while (the user may install it meanwhile). */
+  findClaude(): string | null {
+    if (
+      this.claudeExe === undefined ||
+      (this.claudeExe === null && Date.now() - this.claudeCheckedAt > 30_000)
+    ) {
+      this.claudeExe = which('claude');
+      this.claudeCheckedAt = Date.now();
+    }
+    return this.claudeExe;
+  }
+
+  static async start(opts: HostOptions): Promise<HostCore> {
+    const { userData } = opts;
+    const workspace = new JsonStore<Workspace>(join(userData, 'workspace.json'), parseWorkspace);
+    const snapshots = new SnapshotStore(join(userData, 'snapshots'));
+    const usageStore = new JsonStore<ClaudeUsage | null>(join(userData, 'claude-usage.json'), (raw) =>
+      liveUsage(raw, Date.now()),
+    );
+    const usage = new UsageService(usageStore, (u) => opts.emit('claude:usage', u));
+
+    const scripts = installShellScripts(join(userData, 'shell'));
+    let claudeFiles: ClaudeFiles | null = null;
+    try {
+      claudeFiles = writeClaudeFiles(join(userData, 'claude'), {
+        exec: opts.execPath,
+        hookScript: join(opts.appPath, 'out', 'main', 'agent-hook.js'),
+        mcpScript: join(opts.appPath, 'out', 'main', 'agent-mcp.js'),
+        statusScript: join(opts.appPath, 'out', 'main', 'agent-status.js'),
+      });
+    } catch (err) {
+      log.error('claude integration files', err);
+    }
+
+    // The services reference each other (the hub reads terminals, the PTYs need hub tokens): `self` is the host
+    // once constructed, before any callback can run.
+    // eslint-disable-next-line prefer-const
+    let self: HostCore;
+    const delivery = new Delivery({
+      peersOf: (projectId) => {
+        const project = workspace.get().projects.find((p) => p.id === projectId);
+        if (!project) return [];
+        return project.terminals
+          .filter((t) => ptys.has(t.id))
+          .map((t) => ({ id: t.id, name: t.name, color: t.color, cwd: t.lastCwd }));
+      },
+      write: (id, data) => ptys.write(id, data),
+      onStatus: (s) => opts.emit('claude:status', s),
+      now: () => Date.now(),
+    });
+
+    const hub = new HubServer({
+      delivery,
+      readOutput: (terminalId, lines) => self.readOutput(terminalId, lines),
+      setTitle: (terminalId, title) => {
+        // The host's copy of the workspace can lag the renderer's by a save; the renderer checks the lock again.
+        const term = workspace
+          .get()
+          .projects.flatMap((p) => p.terminals)
+          .find((t) => t.id === terminalId);
+        if (!term || !opts.hasView()) return 'This terminal is no longer open.';
+        if (term.nameLocked) return 'The user named this terminal by hand, so its title was kept.';
+        opts.emit('terminal:set-title', terminalId, title);
+        return `Title set: "${title}"`;
+      },
+      // The renderer owns the workspace: it records the session so the terminal resumes it after a restart.
+      onSession: (terminalId, session) => !self.frozen && opts.emit('claude:session', terminalId, session),
+      onUsage: (u) => usage.update(u),
+    });
+    let hubReady = false;
+    try {
+      await hub.start();
+      hubReady = true;
+    } catch (err) {
+      log.error('hub failed to start', err);
+    }
+
+    const profiles = new ProfileRegistry();
+    void profiles.list(); // detect while the window loads
+    const ptys = new PtyManager(profiles, scripts, {
+      envFor: (terminalId, projectId, profile) => {
+        const env: Record<string, string> = { ATELIER: '1' };
+        if (!hubReady) return env;
+        Object.assign(env, {
+          ATELIER_HUB: hub.path,
+          ATELIER_PROJECT: projectId,
+          ATELIER_TERMINAL: terminalId,
+          ATELIER_TOKEN: hub.issueToken(terminalId, projectId),
+        });
+        if (opts.settings().claudeHub && claudeFiles) {
+          const wsl = profile.kind === 'wsl';
+          env.ATELIER_CLAUDE_SETTINGS = wsl ? claudeFiles.settingsWsl : claudeFiles.settings;
+          env.ATELIER_CLAUDE_MCP = wsl ? claudeFiles.mcpWsl : claudeFiles.mcp;
+        }
+        return env;
+      },
+      claudeExe: () => self.findClaude(),
+      powerline: () => opts.settings().powerlinePrompt,
+    });
+    ptys.on('input', (id, data) => delivery.userInput(id, data));
+    // A (re)started shell has no Claude session yet, whatever ran there before.
+    ptys.on('spawned', (id) => delivery.terminalGone(id));
+    ptys.on('exit', (id) => self.forget(id));
+
+    const stats = new StatsService(
+      () => ptys.pids(),
+      (s) => opts.emit('stats:update', s),
+      opts.appMemory,
+    );
+
+    const lib = await startLibrary({
+      userData,
+      workspace: { get: () => workspace.get(), set: (ws) => workspace.set(ws) },
+      send: opts.emit,
+      claudeExe: () => self.findClaude(),
+      lang: opts.lang,
+      protectedPaths: () =>
+        [homedir(), userData, claudeConfigDir(), ...opts.protectedPaths()].filter(Boolean),
+      running: (id) => ptys.has(id),
+      busy: (ids) => stats.busy(ids),
+      foreground: (ids) => stats.foreground(ids),
+      claudeState: (id) => delivery.claudeState(id),
+      kill: (id) => self.killTerminal(id),
+      settled: () => ptys.settled(),
+      git: () => which('git'),
+    });
+
+    self = new HostCore(opts, lib.library, lib.mover, lib.handlers, {
+      profiles,
+      workspace,
+      snapshots,
+      usage,
+      delivery,
+      hub,
+      ptys,
+      stats,
+      hubReady,
+    });
+    return self;
+  }
+
+  /** Once the first view is up: closed projects keep their snapshots, the library starts its background work. */
+  startBackground(): void {
+    this.snapshots.prune(
+      new Set([
+        ...this.workspace.get().projects.flatMap((p) => p.terminals.map((t) => t.id)),
+        ...this.library.rememberedTerminalIds(),
+      ]),
+    );
+    this.library.start();
+  }
+
+  attachPort(port: PtyPort): void {
+    this.ptys.attachPort(port);
+  }
+
+  private forget(id: string): void {
+    this.hub.revoke(id);
+    this.delivery.terminalGone(id);
+    this.opts.onTerminalGone?.(id);
+  }
+
+  killTerminal(id: string): void {
+    this.ptys.kill(id);
+    this.forget(id);
+  }
+
+  killAll(): void {
+    for (const id of this.ptys.pids().keys()) this.killTerminal(id);
+  }
+
+  /** Text of a terminal, asked to the view that shows it (it owns xterm for now). */
+  private readOutput(terminalId: string, lines: number): Promise<string | null> {
+    return new Promise((resolveText) => {
+      if (!this.opts.hasView()) return resolveText(null);
+      const id = this.nextRead++;
+      const timer = setTimeout(() => {
+        this.readRequests.delete(id);
+        resolveText(null);
+      }, 3000);
+      this.readRequests.set(id, (text) => {
+        clearTimeout(timer);
+        resolveText(text);
+      });
+      this.opts.emit('term:read-request', id, terminalId, lines);
+    });
+  }
+
+  /**
+   * Stops everything for quitting: stores are flushed, shells killed, the hub closed. Resolves when the shells are
+   * gone (Windows kills them one at a time).
+   */
+  stop(): Promise<void> {
+    this.frozen = true;
+    this.workspace.flushPending();
+    this.usage.flushPending();
+    this.usage.stop();
+    this.library.stop();
+    this.killAll();
+    this.hub.stop();
+    return this.ptys.settled();
+  }
+
+  get stopping(): boolean {
+    return this.frozen;
+  }
+
+  private coreHandlers(): Handlers<Omit<HostInvoke, keyof LibraryChannels>> {
+    let prepareResume: ((sessionId: string) => Promise<ResumePlan>) | null = null;
+    return {
+      'workspace:load': () => this.workspace.get(),
+      'workspace:save': (ws) => {
+        if (this.frozen) return;
+        // A move the renderer hasn't applied yet: its save still has the old paths.
+        const next = this.mover.rebaseIncoming(parseWorkspace(ws));
+        this.workspace.set(next);
+        this.library.reconcile(next);
+      },
+      'profiles:list': async () => ({
+        profiles: await this.profiles.list(),
+        defaultId: await this.profiles.defaultId(this.opts.settings().defaultProfile),
+      }),
+      'pty:spawn': (req) => this.ptys.spawn(req, this.opts.settings().defaultProfile),
+      'pty:kill': (id) => this.killTerminal(id),
+      'pty:busy': (ids) => this.stats.busy(ids),
+      'fs:info': (path) => {
+        try {
+          const s = statSync(path);
+          return { exists: true, isDirectory: s.isDirectory() };
+        } catch {
+          return { exists: false, isDirectory: false };
+        }
+      },
+      'snapshot:read': (id) => this.snapshots.read(id),
+      'snapshot:write': (id, data) => this.snapshots.write(id, data),
+      'snapshot:delete': (id) => this.snapshots.delete(id),
+      'window:set-visible-stats': (path, ids) => this.stats.watch(path, ids),
+      'claude:deliver-now': (id) => this.delivery.flush(id, true),
+      'claude:shell-prompt': (id) => this.delivery.shellPrompt(id),
+      'claude:seen': (id) => this.delivery.seen(id),
+      'claude:available': () => !!this.findClaude(),
+      'claude:usage': () => this.usage.current(),
+      'claude:sessions': (projectPath) =>
+        typeof projectPath === 'string' && projectPath ? listClaudeSessions(projectPath) : [],
+      'claude:prepare-resume': (sessionId) => {
+        if (!isSessionId(sessionId)) return { attach: null, fresh: false };
+        const exe = this.findClaude();
+        if (!exe) return { attach: null, fresh: false };
+        prepareResume ??= createResumePreparer(claudeRunner(exe, baseEnv()), Date.now, hasConversation);
+        return prepareResume(sessionId);
+      },
+      'term:read-reply': (id, text) => {
+        this.readRequests.get(id)?.(text);
+        this.readRequests.delete(id);
+      },
+    };
+  }
+}

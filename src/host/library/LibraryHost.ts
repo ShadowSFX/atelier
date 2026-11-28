@@ -1,19 +1,18 @@
 import { readdir, statfs } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, parse } from 'node:path';
-import type { DiskInfo, Events, ScanItem } from '@shared/ipc';
+import type { DiskInfo, Handlers, HostEmit, HostInvoke, ScanItem } from '@shared/ipc';
 import { parseBackgroundSessions } from '@shared/launchers';
 import { findByPath, parseOp, type Library } from '@shared/library';
 import type { Workspace } from '@shared/workspace';
 import type { ClaudeState } from '@shared/ipc';
-import { claudeRunner } from '../../host/claude/background';
-import { claudeConfigDir } from '../../host/claude/sessions';
-import { handle } from '../ipc';
+import { claudeRunner } from '../claude/background';
+import { claudeConfigDir } from '../claude/sessions';
 import { log } from '../log';
-import { baseEnv } from '../../host/pty/PtyManager';
-import { analyzeFolder } from '../../host/library/analyze';
-import { LibraryService } from '../../host/library/LibraryService';
-import { Mover } from '../../host/library/move';
+import { baseEnv } from '../pty/PtyManager';
+import { analyzeFolder } from './analyze';
+import { LibraryService } from './LibraryService';
+import { Mover } from './move';
 
 /** Folders a scan lists at most, and how long each one's file walk may take. */
 const SCAN_MAX = 300;
@@ -25,7 +24,7 @@ const SCAN_SKIP = /^(\$recycle\.bin|system volume information|node_modules|\..*|
 export interface LibraryWiring {
   userData: string;
   workspace: { get(): Workspace; set(ws: Workspace): void };
-  send: <K extends keyof Events>(channel: K, ...args: Parameters<Events[K]>) => void;
+  send: HostEmit;
   claudeExe: () => string | null;
   lang: () => 'es' | 'en';
   protectedPaths: () => string[];
@@ -57,10 +56,28 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R
   return out;
 }
 
-/** The project library and moves: services and their IPC. Started once main's stores exist. */
+export type LibraryChannels = Pick<
+  HostInvoke,
+  | 'library:load'
+  | 'library:update'
+  | 'library:add'
+  | 'library:refresh'
+  | 'library:describe'
+  | 'library:locate'
+  | 'library:scan'
+  | 'library:disk'
+  | 'move:plan'
+  | 'move:start'
+  | 'move:cancel'
+  | 'move:suspended'
+  | 'move:applied'
+>;
+
+/** The project library and moves: services and their channels. Started once the host's stores exist. */
 export async function startLibrary(w: LibraryWiring): Promise<{
   library: LibraryService;
   mover: Mover;
+  handlers: Handlers<LibraryChannels>;
 }> {
   // A throwaway profile (end-to-end tests) never spends the user's Claude quota on descriptions, unless the run
   // asks for real Claude sessions (ATELIER_E2E_CLAUDE).
@@ -109,69 +126,68 @@ export async function startLibrary(w: LibraryWiring): Promise<{
   // Before the window loads: an interrupted move is finished or undone, so the renderer reads the right paths.
   await mover.recover().catch((err: unknown) => log.error('move recovery', err));
 
-  handle('library:load', () => library.get());
-  handle('library:update', (raw) => {
-    const op = parseOp(raw);
-    if (!op) throw new Error('invalid library operation');
-    return library.apply(op);
-  });
-  handle('library:add', (paths, collectionId) =>
-    library.add(
-      (Array.isArray(paths) ? paths : [])
-        .filter((p): p is string => typeof p === 'string' && p.length > 0)
-        .slice(0, 500),
-      typeof collectionId === 'string' ? collectionId : null,
-    ),
-  );
-  handle('library:refresh', (ids, force) =>
-    library.refresh(Array.isArray(ids) ? ids : undefined, force === true),
-  );
-  handle('library:describe', (ids) => library.describe(Array.isArray(ids) ? ids : []));
-  handle('library:locate', (id, path) => (typeof path === 'string' ? library.locate(id, path) : null));
-  handle('library:scan', async (dir): Promise<ScanItem[]> => {
-    if (typeof dir !== 'string' || !dir) return [];
-    let names: string[];
-    try {
-      names = (await readdir(dir, { withFileTypes: true }))
-        .filter((d) => d.isDirectory() && !SCAN_SKIP.test(d.name))
-        .map((d) => d.name)
-        .slice(0, SCAN_MAX);
-    } catch {
-      return [];
-    }
-    const lib = library.get();
-    return mapLimit(names, SCAN_CONCURRENCY, async (name) => {
-      const path = join(dir, name);
-      return {
-        path,
-        name,
-        facts: await analyzeFolder(path, Date.now, SCAN_WALK_MS),
-        entryId: findByPath(lib, path)?.id ?? null,
-      };
-    });
-  });
-  handle('library:disk', async (paths): Promise<DiskInfo[]> => {
-    const out: DiskInfo[] = [];
-    for (const path of Array.isArray(paths) ? paths.slice(0, 50) : []) {
-      if (typeof path !== 'string' || !path) continue;
-      // A library folder that doesn't exist yet (a move creates it) reports its drive.
-      for (const probe of [path, parse(path).root]) {
-        try {
-          const s = await statfs(probe);
-          out.push({ path, free: s.bavail * s.bsize, total: s.blocks * s.bsize });
-          break;
-        } catch {
-          /* not there yet, or an unplugged drive: try the drive, else no figure */
+  const handlers: Handlers<LibraryChannels> = {
+    'library:load': () => library.get(),
+    'library:update': (raw) => {
+      const op = parseOp(raw);
+      if (!op) throw new Error('invalid library operation');
+      return library.apply(op);
+    },
+    'library:add': (paths, collectionId) =>
+      library.add(
+        (Array.isArray(paths) ? paths : [])
+          .filter((p): p is string => typeof p === 'string' && p.length > 0)
+          .slice(0, 500),
+        typeof collectionId === 'string' ? collectionId : null,
+      ),
+    'library:refresh': (ids, force) => library.refresh(Array.isArray(ids) ? ids : undefined, force === true),
+    'library:describe': (ids) => library.describe(Array.isArray(ids) ? ids : []),
+    'library:locate': (id, path) => (typeof path === 'string' ? library.locate(id, path) : null),
+    'library:scan': async (dir): Promise<ScanItem[]> => {
+      if (typeof dir !== 'string' || !dir) return [];
+      let names: string[];
+      try {
+        names = (await readdir(dir, { withFileTypes: true }))
+          .filter((d) => d.isDirectory() && !SCAN_SKIP.test(d.name))
+          .map((d) => d.name)
+          .slice(0, SCAN_MAX);
+      } catch {
+        return [];
+      }
+      const lib = library.get();
+      return mapLimit(names, SCAN_CONCURRENCY, async (name) => {
+        const path = join(dir, name);
+        return {
+          path,
+          name,
+          facts: await analyzeFolder(path, Date.now, SCAN_WALK_MS),
+          entryId: findByPath(lib, path)?.id ?? null,
+        };
+      });
+    },
+    'library:disk': async (paths): Promise<DiskInfo[]> => {
+      const out: DiskInfo[] = [];
+      for (const path of Array.isArray(paths) ? paths.slice(0, 50) : []) {
+        if (typeof path !== 'string' || !path) continue;
+        // A library folder that doesn't exist yet (a move creates it) reports its drive.
+        for (const probe of [path, parse(path).root]) {
+          try {
+            const s = await statfs(probe);
+            out.push({ path, free: s.bavail * s.bsize, total: s.blocks * s.bsize });
+            break;
+          } catch {
+            /* not there yet, or an unplugged drive: try the drive, else no figure */
+          }
         }
       }
-    }
-    return out;
-  });
-  handle('move:plan', (entryId, destination) => mover.plan(entryId, destination));
-  handle('move:start', (planId, wait) => mover.start(planId, wait === true));
-  handle('move:cancel', (id) => mover.cancel(id));
-  handle('move:suspended', (id) => mover.ack(id, 'suspended'));
-  handle('move:applied', (id) => mover.ack(id, 'applied'));
+      return out;
+    },
+    'move:plan': (entryId, destination) => mover.plan(entryId, destination),
+    'move:start': (planId, wait) => mover.start(planId, wait === true),
+    'move:cancel': (id) => mover.cancel(id),
+    'move:suspended': (id) => mover.ack(id, 'suspended'),
+    'move:applied': (id) => mover.ack(id, 'applied'),
+  };
 
-  return { library, mover };
+  return { library, mover, handlers };
 }

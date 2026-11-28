@@ -1,25 +1,8 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import type { Events } from '@shared/ipc';
+import { CLIENT_EVENTS, HOST_EVENTS, type Events } from '@shared/ipc';
 import { PTY_PORT_MESSAGE, type AtelierApi } from './api';
 
-const EVENTS = new Set<keyof Events>([
-  'app:open-project',
-  'app:closing',
-  'gpu:restored',
-  'stats:update',
-  'claude:status',
-  'term:read-request',
-  'update:status',
-  'notify:activate',
-  'terminal:set-title',
-  'claude:session',
-  'claude:usage',
-  'library:changed',
-  'move:progress',
-  'move:suspend',
-  'move:committed',
-  'move:aborted',
-]);
+const EVENTS = new Set(Object.keys({ ...HOST_EVENTS, ...CLIENT_EVENTS }) as (keyof Events)[]);
 
 const api: AtelierApi = {
   invoke: (channel, ...args) => ipcRenderer.invoke(channel, ...args),

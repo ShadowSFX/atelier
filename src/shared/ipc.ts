@@ -8,9 +8,10 @@ import type { ClaudeUsage } from './usage';
 import type { Workspace } from './workspace';
 
 /**
- * The single IPC contract between main and renderer.
- * - `Invoke`: renderer → main request/response (ipcRenderer.invoke).
- * - `Events`: main → renderer notifications.
+ * The IPC contract between the renderer and the processes behind it.
+ * - `Invoke` (= HostInvoke & ClientInvoke): renderer → request/response (ipcRenderer.invoke). Host channels are served
+ *   by the host the window is attached to (src/host), client channels by this computer's main process.
+ * - `Events` (= HostEvents & ClientEvents): notifications to the renderer.
  * - PTY data does not use these channels: it flows through a dedicated MessagePort (see `PtyFrame`).
  */
 
@@ -105,51 +106,29 @@ export interface NotifyRequest {
   body: string;
 }
 
-export interface Invoke {
-  'app:info': () => {
-    version: string;
-    platform: string;
-    hostname: string;
-    home: string;
-    locale: string;
-    dev: boolean;
-    /** Where settings, workspace and snapshots are kept. */
-    dataDir: string;
-    /** The portable exe's folder couldn't be written: data went to AppData instead. */
-    dataFallback: boolean;
-  };
+/** Handled by the host the window is attached to (this computer's, or a remote one): its terminals, files, Claude. */
+export interface HostInvoke {
   'workspace:load': () => Workspace;
-  /** The renderer owns the live workspace; main validates, persists (debounced) and mirrors it for the hub. */
+  /** The renderer owns the live workspace; the host validates, persists (debounced) and mirrors it for the hub. */
   'workspace:save': (ws: Workspace) => void;
-  'settings:load': () => Settings;
-  'settings:save': (patch: SettingsPatch) => Settings;
   'profiles:list': () => { profiles: Profile[]; defaultId: string };
   'pty:spawn': (req: SpawnRequest) => SpawnResult;
   'pty:kill': (terminalId: string) => void;
   /** True when the terminal runs something besides its shell (used to confirm closing). */
   'pty:busy': (terminalIds: string[]) => string[];
-  'clipboard:read-paste': () => PasteContent;
-  'clipboard:write-text': (text: string) => void;
-  'dialog:pick-folder': (title: string) => string | null;
-  'dialog:save-text': (req: { title: string; defaultName: string; text: string }) => boolean;
   'fs:info': (path: string) => PathInfo;
-  'shell:open-path': (path: string) => void;
-  'shell:open-external': (url: string) => void;
-  'shell:beep': () => void;
   'snapshot:read': (terminalId: string) => string | null;
   'snapshot:write': (terminalId: string, data: string) => void;
   'snapshot:delete': (terminalId: string) => void;
-  /** Repaints the native caption buttons (title bar overlay) for the app theme. */
-  'window:set-chrome': (colors: { background: string; symbol: string }) => void;
   'window:set-visible-stats': (projectPath: string | null, terminalIds: string[]) => void;
   'claude:deliver-now': (terminalId: string) => void;
   /** The shell's own prompt came back in a terminal that had a Claude session (it ended). */
   'claude:shell-prompt': (terminalId: string) => void;
   /** The user looked at a terminal whose Claude session finished (done → idle). */
   'claude:seen': (terminalId: string) => void;
-  /** Claude Code is on the PATH of Atelier's process (the + menu's Claude entries). */
+  /** Claude Code is on the PATH of the host's process (the + menu's Claude entries). */
   'claude:available': () => boolean;
-  /** The Claude plan's usage limits last reported by a session in Atelier (null: none, or they reset). */
+  /** The Claude plan's usage limits last reported by a session on the host (null: none, or they reset). */
   'claude:usage': () => ClaudeUsage | null;
   /** Resumable Claude sessions whose folder is the project's or one inside it, newest first. */
   'claude:sessions': (projectPath: string) => ClaudeSessionInfo[];
@@ -160,21 +139,10 @@ export interface Invoke {
    */
   'claude:prepare-resume': (sessionId: string) => { attach: string | null; fresh: boolean };
   'term:read-reply': (reqId: number, text: string | null) => void;
-  /** Shows a desktop notification; false when the system can't show one. */
-  'notify:show': (n: NotifyRequest) => boolean;
-  /** The renderer got 'app:closing' and is handling it (it may ask the user before quitting). */
-  'app:closing-ack': () => void;
-  /**
-   * Renderer finished flushing snapshots after 'app:closing' (or the user chose "Restart" on a downloaded update);
-   * main may quit. `restart` relaunches Atelier with the update installed.
-   */
-  'app:ready-to-quit': (restart?: boolean) => void;
-  /** Checks for an update now (the answer arrives as 'update:status'). */
-  'update:check': () => void;
 
   // ───────────── Project library ─────────────
   'library:load': () => Library;
-  /** Main validates and applies the operation, saves, and broadcasts 'library:changed'. */
+  /** The host validates and applies the operation, saves, and broadcasts 'library:changed'. */
   'library:update': (op: LibraryOp) => Library;
   /** Adds folders (existing entries come back as they are); new ones are analyzed and queued for Claude. */
   'library:add': (paths: string[], collectionId?: string | null) => LibraryEntry[];
@@ -199,6 +167,111 @@ export interface Invoke {
   'move:applied': (moveId: string) => void;
 }
 
+/** Handled by this computer's main process: the window, its dialogs, clipboard, notifications, updates. */
+export interface ClientInvoke {
+  'app:info': () => {
+    version: string;
+    platform: string;
+    hostname: string;
+    home: string;
+    locale: string;
+    dev: boolean;
+    /** Where settings, workspace and snapshots are kept. */
+    dataDir: string;
+    /** The portable exe's folder couldn't be written: data went to AppData instead. */
+    dataFallback: boolean;
+  };
+  'settings:load': () => Settings;
+  'settings:save': (patch: SettingsPatch) => Settings;
+  'clipboard:read-paste': () => PasteContent;
+  'clipboard:write-text': (text: string) => void;
+  'dialog:pick-folder': (title: string) => string | null;
+  'dialog:save-text': (req: { title: string; defaultName: string; text: string }) => boolean;
+  'shell:open-path': (path: string) => void;
+  'shell:open-external': (url: string) => void;
+  'shell:beep': () => void;
+  /** Repaints the native caption buttons (title bar overlay) for the app theme. */
+  'window:set-chrome': (colors: { background: string; symbol: string }) => void;
+  /** Shows a desktop notification; false when the system can't show one. */
+  'notify:show': (n: NotifyRequest) => boolean;
+  /** The renderer got 'app:closing' and is handling it (it may ask the user before quitting). */
+  'app:closing-ack': () => void;
+  /**
+   * Renderer finished flushing snapshots after 'app:closing' (or the user chose "Restart" on a downloaded update);
+   * main may quit. `restart` relaunches Atelier with the update installed.
+   */
+  'app:ready-to-quit': (restart?: boolean) => void;
+  /** Checks for an update now (the answer arrives as 'update:status'). */
+  'update:check': () => void;
+}
+
+/**
+ * The single IPC contract between main and renderer: what the renderer may invoke. Host channels go to the host the
+ * window is attached to, client channels stay in this computer's main process.
+ */
+export type Invoke = HostInvoke & ClientInvoke;
+
+/** Every host channel, checked complete by the compiler: main routes these to the host. */
+export const HOST_INVOKE = {
+  'workspace:load': true,
+  'workspace:save': true,
+  'profiles:list': true,
+  'pty:spawn': true,
+  'pty:kill': true,
+  'pty:busy': true,
+  'fs:info': true,
+  'snapshot:read': true,
+  'snapshot:write': true,
+  'snapshot:delete': true,
+  'window:set-visible-stats': true,
+  'claude:deliver-now': true,
+  'claude:shell-prompt': true,
+  'claude:seen': true,
+  'claude:available': true,
+  'claude:usage': true,
+  'claude:sessions': true,
+  'claude:prepare-resume': true,
+  'term:read-reply': true,
+  'library:load': true,
+  'library:update': true,
+  'library:add': true,
+  'library:refresh': true,
+  'library:describe': true,
+  'library:locate': true,
+  'library:scan': true,
+  'library:disk': true,
+  'move:plan': true,
+  'move:start': true,
+  'move:cancel': true,
+  'move:suspended': true,
+  'move:applied': true,
+} as const satisfies Record<keyof HostInvoke, true>;
+
+export const CLIENT_INVOKE = {
+  'app:info': true,
+  'settings:load': true,
+  'settings:save': true,
+  'clipboard:read-paste': true,
+  'clipboard:write-text': true,
+  'dialog:pick-folder': true,
+  'dialog:save-text': true,
+  'shell:open-path': true,
+  'shell:open-external': true,
+  'shell:beep': true,
+  'window:set-chrome': true,
+  'notify:show': true,
+  'app:closing-ack': true,
+  'app:ready-to-quit': true,
+  'update:check': true,
+} as const satisfies Record<keyof ClientInvoke, true>;
+
+/** Handler map for a set of channels (sync or async). */
+export type Handlers<T> = {
+  [K in keyof T]: T[K] extends (...args: infer A) => infer R
+    ? (...args: A) => R | Promise<Awaited<R>>
+    : never;
+};
+
 export interface ScanItem {
   path: string;
   name: string;
@@ -213,17 +286,12 @@ export interface DiskInfo {
   total: number;
 }
 
-export interface Events {
-  'app:open-project': (path: string) => void;
-  'app:closing': () => void;
-  'gpu:restored': () => void;
+/** Sent by the host the window is attached to. */
+export interface HostEvents {
   'stats:update': (s: StatsSnapshot) => void;
   'claude:status': (s: ClaudeStatus) => void;
   /** The hub needs the text of a terminal (atelier_read_output). Reply with 'term:read-reply'. */
   'term:read-request': (reqId: number, terminalId: string, lines: number) => void;
-  'update:status': (s: UpdateStatus) => void;
-  /** The user clicked a desktop notification of this terminal. */
-  'notify:activate': (terminalId: string) => void;
   /** The Claude session of a terminal named it (atelier_set_title). Ignored when the user named it by hand. */
   'terminal:set-title': (terminalId: string, title: string) => void;
   /** A Claude session started in a terminal: remember it so the terminal resumes it after a restart. */
@@ -239,6 +307,43 @@ export interface Events {
   /** The move didn't happen: start the suspended terminals again where they were. */
   'move:aborted': (moveId: string, terminalIds: string[]) => void;
 }
+
+/** Sent by this computer's main process. */
+export interface ClientEvents {
+  'app:open-project': (path: string) => void;
+  'app:closing': () => void;
+  'gpu:restored': () => void;
+  'update:status': (s: UpdateStatus) => void;
+  /** The user clicked a desktop notification of this terminal. */
+  'notify:activate': (terminalId: string) => void;
+}
+
+export type Events = HostEvents & ClientEvents;
+
+export const HOST_EVENTS = {
+  'stats:update': true,
+  'claude:status': true,
+  'term:read-request': true,
+  'terminal:set-title': true,
+  'claude:session': true,
+  'claude:usage': true,
+  'library:changed': true,
+  'move:progress': true,
+  'move:suspend': true,
+  'move:committed': true,
+  'move:aborted': true,
+} as const satisfies Record<keyof HostEvents, true>;
+
+export const CLIENT_EVENTS = {
+  'app:open-project': true,
+  'app:closing': true,
+  'gpu:restored': true,
+  'update:status': true,
+  'notify:activate': true,
+} as const satisfies Record<keyof ClientEvents, true>;
+
+/** Emits a host event to the views attached to the host. */
+export type HostEmit = <K extends keyof HostEvents>(channel: K, ...args: Parameters<HostEvents[K]>) => void;
 
 /** Messages on the PTY MessagePort. */
 export type PtyFrame =
