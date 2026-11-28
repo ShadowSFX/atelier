@@ -77,10 +77,6 @@ function useAppEffects(): void {
 
     const offs = [
       api.on('gpu:restored', restoreGpu),
-      api.on('term:read-request', (reqId, terminalId, lines) => {
-        const c = getController(terminalId);
-        void api.invoke('term:read-reply', reqId, c ? c.text(lines) : null);
-      }),
       api.on('app:closing', onClosing),
       // Settings changed (here or from another place): every terminal follows.
       useApp.subscribe((st, prev) => {

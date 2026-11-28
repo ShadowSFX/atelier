@@ -1,13 +1,17 @@
-import type { NotifyRequest } from '@shared/ipc';
-import { claudeTransition, NotifyThrottle, notifyEnabled, type NotifyKind } from '@shared/notify';
+import type { NotifyIntent, NotifyRequest } from '@shared/ipc';
+import {
+  claudeTransition,
+  formatDuration,
+  NotifyThrottle,
+  notifyEnabled,
+  type NotifyKind,
+} from '@shared/notify';
 import { api } from '../lib/api';
 import { t, useApp } from './app';
 import { useRuntime } from './runtime';
 import { findTerminal, selectTerminal } from './workspace';
 
 const throttle = new NotifyThrottle();
-/** Last time each terminal was seen with a Claude session (a long "command" that was Claude is not news). */
-const claudeAt = new Map<string, number>();
 /** Recent requests, for the end-to-end tests (window.__atelier.notifications()). */
 const recent: (NotifyRequest & { shown: boolean })[] = [];
 
@@ -36,15 +40,24 @@ export function notify(terminalId: string, kind: NotifyKind, title: string, firs
     .catch(() => undefined);
 }
 
-/** A Claude session ran in this terminal at or after `since` (ms). */
-export function claudeSince(terminalId: string, since: number): boolean {
-  return (claudeAt.get(terminalId) ?? -Infinity) >= since;
-}
-
-/** The terminal was closed: forget its throttle and Claude marks. */
+/** The terminal was closed: forget its throttle. */
 export function forgetNotifications(terminalId: string): void {
   throttle.forget(terminalId);
-  claudeAt.delete(terminalId);
+}
+
+/** Something the host saw in a terminal's output: a command that ended, a bell. */
+function onIntent(n: NotifyIntent): void {
+  if (n.kind === 'bell') {
+    const name = findTerminal(n.terminalId)?.terminal.name;
+    if (name) notify(n.terminalId, 'bell', t('notify.bell', name));
+    return;
+  }
+  // A command that ran long enough (this window's setting; the host leaves out interactive ones and Claude).
+  const s = useApp.getState().settings;
+  if (n.elapsedMs < s.notifyLongCommandSeconds * 1000) return;
+  const duration = formatDuration(n.elapsedMs);
+  const title = n.code !== 0 ? t('notify.commandFailed', n.code, duration) : t('notify.commandOk', duration);
+  notify(n.terminalId, 'command', title, n.command);
 }
 
 export function recentNotifications(): readonly (NotifyRequest & { shown: boolean })[] {
@@ -54,12 +67,9 @@ export function recentNotifications(): readonly (NotifyRequest & { shown: boolea
 export function initNotifications(): void {
   useRuntime.subscribe((s, prev) => {
     if (s.claude === prev.claude) return;
-    const now = Date.now();
     for (const [id, status] of Object.entries(s.claude)) {
       if (status === prev.claude[id]) continue;
       const before = prev.claude[id];
-      if (status.state) claudeAt.set(id, now);
-      else if (before?.state) claudeAt.set(id, now); // ended just now: still part of the running command
       const kind = claudeTransition(before, status);
       if (kind === 'permission') notify(id, kind, t('notify.permission'));
       else if (kind === 'question') notify(id, kind, t('notify.question'));
@@ -67,4 +77,5 @@ export function initNotifications(): void {
     }
   });
   api.on('notify:activate', (terminalId) => selectTerminal(terminalId));
+  api.on('notify:intent', onIntent);
 }

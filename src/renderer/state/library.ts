@@ -11,7 +11,7 @@ import {
 } from '@shared/library';
 import { joinPath, type MoveProgress } from '@shared/move';
 import { api } from '../lib/api';
-import { getController, restartTerminal } from '../terminal/registry';
+import { restartTerminal } from '../terminal/registry';
 import { confirmDialog, promptDialog, t, toast } from './app';
 import {
   closeProject,
@@ -159,15 +159,9 @@ export function moveError(code: string | undefined): string {
   }
 }
 
-/** Main is about to stop these terminals: their screens are saved (a crash mid-move still restores them). */
+/** The host is about to stop these terminals (it saves their screens): they won't be restarted until the move ends. */
 async function onSuspend(moveId: string, ids: string[]): Promise<void> {
   suspended.set(moveId, ids);
-  await Promise.all(
-    ids.map((id) => {
-      const c = getController(id);
-      return c ? api.invoke('snapshot:write', id, c.snapshot()).catch(() => undefined) : Promise.resolve();
-    }),
-  );
   void api.invoke('move:suspended', moveId);
 }
 

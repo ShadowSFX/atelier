@@ -122,11 +122,9 @@ async function main(): Promise<void> {
   const pageUrl = devUrl ?? pathToFileURL(join(__dirname, '../renderer/index.html')).href;
   setTrustedOrigin((url) => url.startsWith(devUrl ?? pageUrl.replace(/index\.html$/, '')));
 
-  let loads = 0;
   win.webContents.on('did-finish-load', () => {
     send(win, 'update:status', updater.status());
-    // A reload loses every xterm: the renderer starts its terminals again from the workspace.
-    if (loads++ > 0) host.killAll();
+    // A reload loses every xterm, not the shells: the renderer attaches to its terminals again.
     const { port1, port2 } = new MessageChannelMain();
     host.attachPort(port1);
     win?.webContents.postMessage('pty:port', null, [port2]);

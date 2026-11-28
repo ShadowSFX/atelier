@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { ClaudeStatus, StatsSnapshot, TerminalStats } from '@shared/ipc';
+import type { ClaudeStatus, StatsSnapshot, TerminalState, TerminalStats } from '@shared/ipc';
 import type { ShellKind } from '@shared/shell';
 import type { ClaudeUsage } from '@shared/usage';
 import { api } from '../lib/api';
@@ -58,6 +58,7 @@ export function patchRuntime(id: string, patch: Partial<TerminalRuntime>): void 
 }
 
 export function dropRuntime(id: string): void {
+  stateRevs.delete(id);
   useRuntime.setState((s) => {
     const terminals = { ...s.terminals };
     const claude = { ...s.claude };
@@ -65,6 +66,24 @@ export function dropRuntime(id: string): void {
     delete claude[id];
     return { terminals, claude };
   });
+}
+
+/** Newest host report applied per terminal (reports and attach answers can cross). */
+const stateRevs = new Map<string, number>();
+
+/** Applies the host's report on a terminal's shell unless a newer one was applied; false when it was older. */
+export function applyTerminalState(s: TerminalState): boolean {
+  if ((stateRevs.get(s.terminalId) ?? -1) > s.rev) return false;
+  stateRevs.set(s.terminalId, s.rev);
+  patchRuntime(s.terminalId, {
+    status: s.status,
+    exitCode: s.exitCode,
+    error: s.error,
+    ...(s.kind ? { kind: s.kind } : {}),
+    ...(s.distro ? { distro: s.distro } : {}),
+    ...(s.status === 'starting' ? { ready: false } : {}),
+  });
+  return true;
 }
 
 export function runtimeOf(id: string): TerminalRuntime {

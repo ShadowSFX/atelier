@@ -16,11 +16,12 @@ import type { LibraryService } from './library/LibraryService';
 import type { Mover } from './library/move';
 import { log } from './log';
 import { ProfileRegistry, which } from './pty/profiles';
-import { baseEnv, PtyManager, type PtyPort } from './pty/PtyManager';
+import { baseEnv, PtyManager } from './pty/PtyManager';
 import { installShellScripts } from './shell/integration';
 import { StatsService } from './stats/StatsService';
 import { JsonStore } from './store/JsonStore';
 import { SnapshotStore } from './store/snapshots';
+import { TerminalHub, type ViewPort } from './terminals/TerminalHub';
 
 export interface HostOptions {
   /** Where the host keeps its stores (workspace, snapshots, library, shell scripts, Claude files). */
@@ -56,6 +57,7 @@ export class HostCore {
   readonly delivery: Delivery;
   readonly hub: HubServer;
   readonly ptys: PtyManager;
+  readonly terminals: TerminalHub;
   readonly stats: StatsService;
   readonly handlers: Handlers<HostInvoke>;
   private hubReady = false;
@@ -63,8 +65,7 @@ export class HostCore {
   private frozen = false;
   private claudeExe: string | null | undefined;
   private claudeCheckedAt = 0;
-  private readonly readRequests = new Map<number, (text: string | null) => void>();
-  private nextRead = 1;
+  private prepareResumeFn: ((sessionId: string) => Promise<ResumePlan>) | null = null;
 
   private constructor(
     private readonly opts: HostOptions,
@@ -79,6 +80,7 @@ export class HostCore {
       delivery: Delivery;
       hub: HubServer;
       ptys: PtyManager;
+      terminals: TerminalHub;
       stats: StatsService;
       hubReady: boolean;
     },
@@ -90,6 +92,7 @@ export class HostCore {
     this.delivery = parts.delivery;
     this.hub = parts.hub;
     this.ptys = parts.ptys;
+    this.terminals = parts.terminals;
     this.stats = parts.stats;
     this.hubReady = parts.hubReady;
     this.handlers = { ...this.coreHandlers(), ...libraryHandlers };
@@ -142,13 +145,16 @@ export class HostCore {
           .map((t) => ({ id: t.id, name: t.name, color: t.color, cwd: t.lastCwd }));
       },
       write: (id, data) => ptys.write(id, data),
-      onStatus: (s) => opts.emit('claude:status', s),
+      onStatus: (s) => {
+        terminals.claudeStatus(s);
+        opts.emit('claude:status', s);
+      },
       now: () => Date.now(),
     });
 
     const hub = new HubServer({
       delivery,
-      readOutput: (terminalId, lines) => self.readOutput(terminalId, lines),
+      readOutput: (terminalId, lines) => terminals.text(terminalId, lines),
       setTitle: (terminalId, title) => {
         // The host's copy of the workspace can lag the renderer's by a save; the renderer checks the lock again.
         const term = workspace
@@ -194,7 +200,16 @@ export class HostCore {
       claudeExe: () => self.findClaude(),
       powerline: () => opts.settings().powerlinePrompt,
     });
-    ptys.on('input', (id, data) => delivery.userInput(id, data));
+    const terminals = new TerminalHub({
+      ptys,
+      delivery,
+      snapshots,
+      emit: opts.emit,
+      lang: opts.lang,
+      defaultProfile: () => opts.settings().defaultProfile,
+      scrollback: () => opts.settings().scrollback,
+      prepareResume: (sessionId) => self.prepareResume(sessionId),
+    });
     // A (re)started shell has no Claude session yet, whatever ran there before.
     ptys.on('spawned', (id) => delivery.terminalGone(id));
     ptys.on('exit', (id) => self.forget(id));
@@ -230,6 +245,7 @@ export class HostCore {
       delivery,
       hub,
       ptys,
+      terminals,
       stats,
       hubReady,
     });
@@ -247,8 +263,18 @@ export class HostCore {
     this.library.start();
   }
 
-  attachPort(port: PtyPort): void {
-    this.ptys.attachPort(port);
+  /** A (re)loaded view's terminal port. */
+  attachPort(port: ViewPort): void {
+    this.terminals.attachPort(port);
+  }
+
+  /** Before resuming a Claude session: see 'claude:prepare-resume'. */
+  prepareResume(sessionId: string): Promise<ResumePlan> {
+    if (!isSessionId(sessionId)) return Promise.resolve({ attach: null, fresh: false });
+    const exe = this.findClaude();
+    if (!exe) return Promise.resolve({ attach: null, fresh: false });
+    this.prepareResumeFn ??= createResumePreparer(claudeRunner(exe, baseEnv()), Date.now, hasConversation);
+    return this.prepareResumeFn(sessionId);
   }
 
   private forget(id: string): void {
@@ -258,29 +284,12 @@ export class HostCore {
   }
 
   killTerminal(id: string): void {
-    this.ptys.kill(id);
+    this.terminals.kill(id);
     this.forget(id);
   }
 
   killAll(): void {
     for (const id of this.ptys.pids().keys()) this.killTerminal(id);
-  }
-
-  /** Text of a terminal, asked to the view that shows it (it owns xterm for now). */
-  private readOutput(terminalId: string, lines: number): Promise<string | null> {
-    return new Promise((resolveText) => {
-      if (!this.opts.hasView()) return resolveText(null);
-      const id = this.nextRead++;
-      const timer = setTimeout(() => {
-        this.readRequests.delete(id);
-        resolveText(null);
-      }, 3000);
-      this.readRequests.set(id, (text) => {
-        clearTimeout(timer);
-        resolveText(text);
-      });
-      this.opts.emit('term:read-request', id, terminalId, lines);
-    });
   }
 
   /**
@@ -293,6 +302,7 @@ export class HostCore {
     this.usage.flushPending();
     this.usage.stop();
     this.library.stop();
+    this.terminals.stop();
     this.killAll();
     this.hub.stop();
     return this.ptys.settled();
@@ -303,7 +313,6 @@ export class HostCore {
   }
 
   private coreHandlers(): Handlers<Omit<HostInvoke, keyof LibraryChannels>> {
-    let prepareResume: ((sessionId: string) => Promise<ResumePlan>) | null = null;
     return {
       'workspace:load': () => this.workspace.get(),
       'workspace:save': (ws) => {
@@ -317,7 +326,7 @@ export class HostCore {
         profiles: await this.profiles.list(),
         defaultId: await this.profiles.defaultId(this.opts.settings().defaultProfile),
       }),
-      'pty:spawn': (req) => this.ptys.spawn(req, this.opts.settings().defaultProfile),
+      'term:attach': (req) => this.terminals.attach(req),
       'pty:kill': (id) => this.killTerminal(id),
       'pty:busy': (ids) => this.stats.busy(ids),
       'fs:info': (path) => {
@@ -328,28 +337,15 @@ export class HostCore {
           return { exists: false, isDirectory: false };
         }
       },
-      'snapshot:read': (id) => this.snapshots.read(id),
-      'snapshot:write': (id, data) => this.snapshots.write(id, data),
       'snapshot:delete': (id) => this.snapshots.delete(id),
       'window:set-visible-stats': (path, ids) => this.stats.watch(path, ids),
       'claude:deliver-now': (id) => this.delivery.flush(id, true),
-      'claude:shell-prompt': (id) => this.delivery.shellPrompt(id),
       'claude:seen': (id) => this.delivery.seen(id),
       'claude:available': () => !!this.findClaude(),
       'claude:usage': () => this.usage.current(),
       'claude:sessions': (projectPath) =>
         typeof projectPath === 'string' && projectPath ? listClaudeSessions(projectPath) : [],
-      'claude:prepare-resume': (sessionId) => {
-        if (!isSessionId(sessionId)) return { attach: null, fresh: false };
-        const exe = this.findClaude();
-        if (!exe) return { attach: null, fresh: false };
-        prepareResume ??= createResumePreparer(claudeRunner(exe, baseEnv()), Date.now, hasConversation);
-        return prepareResume(sessionId);
-      },
-      'term:read-reply': (id, text) => {
-        this.readRequests.get(id)?.(text);
-        this.readRequests.delete(id);
-      },
+      'claude:prepare-resume': (sessionId) => this.prepareResume(sessionId),
     };
   }
 }

@@ -3,22 +3,18 @@ import { FitAddon } from '@xterm/addon-fit';
 import { ImageAddon } from '@xterm/addon-image';
 import { ProgressAddon } from '@xterm/addon-progress';
 import { SearchAddon, type ISearchOptions } from '@xterm/addon-search';
-import { SerializeAddon } from '@xterm/addon-serialize';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal, type IMarker } from '@xterm/xterm';
-import { ACK_INTERVAL_MS, LAUNCH_FALLBACK_MS } from '@shared/constants';
-import type { PtyFrame } from '@shared/ipc';
-import { claudeCommand, claudeLaunchEnv } from '@shared/launchers';
-import { formatDuration } from '@shared/notify';
+import { ACK_INTERVAL_MS } from '@shared/constants';
+import type { PtyFrame, TerminalState } from '@shared/ipc';
 import type { Settings } from '@shared/settings';
-import { isLocalOscHost, parseOsc7, quotePaths, shellPathToNative, type ShellKind } from '@shared/shell';
+import { quotePaths, type ShellKind } from '@shared/shell';
 import { api, ptyPort } from '../lib/api';
 import { confirmDialog, openMenu, t, toast, useApp } from '../state/app';
-import { claudeSince, notify } from '../state/notifications';
-import { patchRuntime, runtimeOf, useRuntime } from '../state/runtime';
-import { endClaudeSession, findTerminal, setLastCwd, terminalWithSession } from '../state/workspace';
+import { applyTerminalState, patchRuntime, runtimeOf, useRuntime } from '../state/runtime';
+import { endClaudeSession, findTerminal, terminalWithSession } from '../state/workspace';
 import { appShortcut, runShortcut } from './shortcuts';
 import { terminalTheme } from './theme';
 
@@ -66,7 +62,6 @@ export class TerminalController {
   readonly term: Terminal;
   private readonly fit = new FitAddon();
   private readonly search = new SearchAddon({ highlightLimit: 2000 });
-  private readonly serializer = new SerializeAddon();
   private webgl: WebglAddon | null = null;
   /** The registry gave this terminal a WebGL slot (it is visible or recently shown). */
   private gpuSlot = false;
@@ -84,26 +79,14 @@ export class TerminalController {
   private baseFontSize = 13;
   private unlisten: (() => void) | null = null;
   private readonly prompts: { marker: IMarker; exit: number | null }[] = [];
-  /** End of the last prompt (OSC 133;B): the command the user types starts here. */
-  private promptEnd: { marker: IMarker; x: number } | null = null;
-  /**
-   * The command running now (from Enter or OSC 133;C to OSC 133;D). interactive = it used the alternate screen;
-   * interrupted = the user pressed Ctrl+C meanwhile (they are there and stopped it themselves).
-   */
-  private command: { start: number; interactive: boolean; interrupted: boolean } | null = null;
-  /** A launcher's command (`claude --resume …`), typed once the new shell shows its prompt (OSC 133;B). */
-  private pendingRun: string | null = null;
-  private runTimer = 0;
-  /** The current shell has shown its prompt (OSC 133;B) at least once. */
-  private promptSeen = false;
-  /** Counts spawns, so an await in one can tell that a newer one (restart) overtook it. */
-  private spawnGen = 0;
-  /** The launch command was typed: the next shell prompt (OSC 133;A) means it ended. */
-  private launched = false;
+  /** Counts attaches, so an await in one can tell that a newer one (restart) overtook it. */
+  private attachGen = 0;
+  /** Sequence number of the last output written (frames at or below it are already on screen). */
+  private seq = 0;
+  /** Frames that arrive while an attach waits for the host's screen (null: not attaching). */
+  private held: Extract<PtyFrame, { t: 'data' | 'exit' }>[] | null = null;
   private readonly listeners = new Set<Listener>();
   private readonly observer: ResizeObserver;
-  /** Output since the last snapshot save. */
-  dirty = false;
   searchState: SearchState = {
     open: false,
     query: '',
@@ -157,7 +140,6 @@ export class TerminalController {
 
     this.term.loadAddon(this.fit);
     this.term.loadAddon(this.search);
-    this.term.loadAddon(this.serializer);
     this.term.loadAddon(
       new WebLinksAddon((e, uri) => {
         if (e.ctrlKey) void api.invoke('shell:open-external', uri);
@@ -181,9 +163,6 @@ export class TerminalController {
     this.term.onBinary((d) => this.input(d));
     this.term.onTitleChange((title) => patchRuntime(this.id, { title }));
     this.term.onBell(() => this.bell());
-    this.term.buffer.onBufferChange((b) => {
-      if (b.type === 'alternate' && this.command) this.command.interactive = true;
-    });
     this.term.onSelectionChange(() => {
       if (useApp.getState().settings.copyOnSelect && this.term.hasSelection()) void this.copy(false);
     });
@@ -234,43 +213,33 @@ export class TerminalController {
     this.fitNow(true);
   }
 
-  /** Starts the shell (once; `restart` replaces it). Restores the last snapshot above the new prompt. */
+  /** Shows the terminal: the host starts its shell (restoring its last snapshot) unless it runs already. */
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
     await this.open();
-    const snapshot = await api.invoke('snapshot:read', this.id);
     if (this.disposed) return;
-    if (snapshot) {
-      await this.resetForShell(snapshot + `\r\n\x1b[2m── ${t('term.restored')} ──\x1b[0m\r\n`);
-      if (this.disposed) return;
-    }
-    await this.spawn();
+    await this.attachHost(false);
+  }
+
+  /** A new shell in place of the current one (or of the one that exited); the screen above stays. */
+  async restart(): Promise<void> {
+    this.started = true;
+    await this.open();
+    if (this.disposed) return;
+    await this.attachHost(true);
   }
 
   /**
-   * Writes `prefix`, then leaves the screen the way a new shell expects it: ConPTY 1.23 (useConptyDll) neither clears
-   * nor homes the cursor when it starts, it assumes a blank screen with the cursor at (1,1) and later places text
-   * with absolute positions. The viewport goes to scrollback (ED 2 with scrollOnEraseInDisplay, which measures the
-   * rows when parsed, so a resize meanwhile can't leave old lines on screen) and the cursor goes home.
+   * Attaches to the terminal on the host: its screen replaces this xterm's, then its output follows. Frames that
+   * arrive before the answer are held; those already in the screen (sequence number at or below it) are skipped.
    */
-  private resetForShell(prefix = ''): Promise<void> {
-    this.term.options.scrollOnEraseInDisplay = true;
-    return new Promise((resolve) =>
-      this.term.write(prefix + '\x1b[0m\x1b[2J\x1b[H', () => {
-        this.term.options.scrollOnEraseInDisplay = false;
-        resolve();
-      }),
-    );
-  }
-
-  private async spawn(): Promise<void> {
+  private async attachHost(restart: boolean): Promise<void> {
     const found = findTerminal(this.id);
     if (!found) return;
     const { project, terminal } = found;
     this.unlisten?.();
     this.unlisten = ptyPort.listen(this.id, (f) => this.onFrame(f));
-    this.command = null; // a new shell runs nothing yet
     // A terminal whose Claude session was running (a launcher, or a restart/crash of Atelier) starts it again.
     let claude = terminal.claude?.active ? terminal.claude : null;
     // Never one session in two terminals (both would write its transcript): only the first terminal resumes it.
@@ -279,64 +248,54 @@ export class TerminalController {
       endClaudeSession(this.id);
       claude = null;
     }
-    clearTimeout(this.runTimer);
-    this.pendingRun = null;
-    this.launched = false;
-    this.promptSeen = false;
-    const gen = ++this.spawnGen;
-    // Alongside the shell's start: a session still running in Claude Code's background can't be resumed as is.
-    // A session nobody typed into has nothing to resume (`claude --resume` would refuse it): a new one starts.
-    const none = { attach: null, fresh: false };
-    const prepared: Promise<{ attach: string | null; fresh: boolean }> = claude?.sessionId
-      ? api.invoke('claude:prepare-resume', claude.sessionId).catch(() => none)
-      : Promise.resolve(none);
-    patchRuntime(this.id, { status: 'starting', exitCode: undefined, error: undefined, ready: false });
-    const cwd = terminal.lastCwd ?? project.path;
-    const r = await api.invoke('pty:spawn', {
-      terminalId: this.id,
-      projectId: project.id,
-      profileId: terminal.profileId,
-      cwd,
-      cols: this.term.cols,
-      rows: this.term.rows,
-      ...(claude ? { env: claudeLaunchEnv(claude) } : {}),
-    });
-    // Closed meanwhile, or overtaken by a newer start (restart): that one reports.
-    if (this.disposed || (!r.ok && r.error === 'cancelled')) return;
+    const gen = ++this.attachGen;
+    this.held = [];
+    if (restart)
+      patchRuntime(this.id, { status: 'starting', exitCode: undefined, error: undefined, ready: false });
+    const r = await api
+      .invoke('term:attach', {
+        terminalId: this.id,
+        projectId: project.id,
+        name: terminal.name,
+        profileId: terminal.profileId,
+        cwd: terminal.lastCwd ?? project.path,
+        cols: this.term.cols,
+        rows: this.term.rows,
+        claude,
+        restart,
+      })
+      .catch((err: unknown) => ({
+        ok: false as const,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    if (this.disposed || gen !== this.attachGen) return; // closed, or overtaken by a newer attach
+    const held = this.held ?? [];
+    this.held = null;
     if (!r.ok) {
       patchRuntime(this.id, { status: 'failed', error: r.error });
       this.term.write(`\r\n\x1b[31m${t('term.spawnFailed', terminal.name, r.error)}\x1b[0m\r\n`);
       return;
     }
-    this.kind = r.kind;
-    this.distro = r.distro;
-    patchRuntime(this.id, { status: 'running', kind: r.kind, ...(r.distro ? { distro: r.distro } : {}) });
-    if (r.cwdFallback) toast(t('term.cwdFallback', cwd), 'error');
+    if (r.cols !== this.term.cols || r.rows !== this.term.rows) this.term.resize(r.cols, r.rows);
+    // The host's screen is the whole story: prompt marks of the old one go with it.
+    this.term.reset();
+    for (const p of this.prompts) p.marker.dispose();
+    this.prompts.length = 0;
+    this.term.write(r.screen);
+    this.seq = r.seq;
+    this.applyState(r.state);
+    if (r.state.status === 'running' && r.screen) patchRuntime(this.id, { ready: true });
+    for (const f of held) this.onFrame(f);
     this.lastSize = '';
     this.fitNow(true);
-    if (claude) {
-      const { attach, fresh } = await prepared;
-      if (this.disposed || gen !== this.spawnGen) return; // closed or restarted meanwhile
-      // WSL runs its own Claude Code: Windows' background sessions and transcripts are not its own.
-      const wsl = r.kind === 'wsl';
-      this.pendingRun = claudeCommand(fresh && !wsl ? { sessionId: null } : claude, wsl ? null : attach);
-      if (this.promptSeen) {
-        // The shell's prompt came while Claude Code was being asked: type it now.
-        window.setTimeout(() => this.runPending(), 0);
-      } else {
-        // A shell without integration marks never sends OSC 133;B: type it anyway once it has had time to start.
-        this.runTimer = window.setTimeout(() => this.runPending(), LAUNCH_FALLBACK_MS);
-      }
-    }
   }
 
-  async restart(): Promise<void> {
-    this.started = true;
-    await this.open();
-    // The previous output stays in scrollback; the new shell starts at the top, where ConPTY thinks it is.
-    await this.resetForShell();
-    if (this.disposed) return;
-    await this.spawn();
+  /** A report from the host about the shell (status, kind). */
+  applyState(s: TerminalState): void {
+    if (!applyTerminalState(s)) return;
+    if (s.kind) this.kind = s.kind;
+    this.distro = s.distro;
+    if (s.cwdFallback) toast(t('term.cwdFallback', s.cwdFallback), 'error');
   }
 
   /** Moves the host into a pane slot (visible) or back to the off-screen parking area. */
@@ -416,7 +375,6 @@ export class TerminalController {
     this.disposed = true;
     this.unlisten?.();
     this.observer.disconnect();
-    clearTimeout(this.runTimer);
     clearTimeout(this.ackTimer);
     clearTimeout(this.resizeTimer);
     this.webgl?.dispose();
@@ -511,20 +469,28 @@ export class TerminalController {
   // ───────────── Data ─────────────
 
   private onFrame(f: Extract<PtyFrame, { t: 'data' | 'exit' }>): void {
+    if (this.held) {
+      this.held.push(f);
+      return;
+    }
     if (f.t === 'data') {
       const n = f.d.length;
-      this.term.write(f.d, () => {
-        this.pendingAck += n;
-        if (!this.ackTimer) this.ackTimer = window.setTimeout(() => this.flushAck(), ACK_INTERVAL_MS);
-      });
-      this.dirty = true;
+      // Already part of the screen the host sent on attach: only acknowledged.
+      if (f.s <= this.seq) return this.acked(n);
+      this.seq = f.s;
+      this.term.write(f.d, () => this.acked(n));
       const rt = runtimeOf(this.id);
       if (!rt.ready) patchRuntime(this.id, { ready: true });
       if (!this.visible && !rt.activity) patchRuntime(this.id, { activity: true });
       return;
     }
+    // The host printed the exit line; it reports the status as well ('terminal:state').
     patchRuntime(this.id, { status: 'exited', exitCode: f.code });
-    this.term.write(`\r\n\x1b[2m${t('term.exited', f.code)} ${t('term.restartHint')}\x1b[0m\r\n`);
+  }
+
+  private acked(n: number): void {
+    this.pendingAck += n;
+    if (!this.ackTimer) this.ackTimer = window.setTimeout(() => this.flushAck(), ACK_INTERVAL_MS);
   }
 
   private flushAck(): void {
@@ -542,19 +508,6 @@ export class TerminalController {
       return;
     }
     ptyPort.post({ t: 'input', id: this.id, d });
-    // PowerShell marks no command start (OSC 133;C): Enter on the prompt starts it.
-    if (!this.command && this.promptEnd && d.includes('\r')) this.startCommand();
-    else if (this.command && d.includes('\x03')) this.command.interrupted = true;
-  }
-
-  /** Types the launcher's command into the shell, once, as if the user had typed it. */
-  private runPending(): void {
-    clearTimeout(this.runTimer);
-    const cmd = this.pendingRun;
-    this.pendingRun = null;
-    if (!cmd || this.disposed || runtimeOf(this.id).status !== 'running') return;
-    this.launched = true;
-    this.input(cmd + '\r');
   }
 
   /** Types text as a paste (bracketed when the program asked for it). */
@@ -664,35 +617,16 @@ export class TerminalController {
 
   // ───────────── Shell integration (OSC 133 marks, OSC 7 directory) ─────────────
 
+  /** Prompt marks for jumping between commands and failed-command marks (what they mean is the host's business). */
   private registerShellIntegration(): void {
     this.term.parser.registerOscHandler(133, (data) => {
       const [kind, arg] = data.split(';');
       if (kind === 'A') {
-        const hadClaude = !!useRuntime.getState().claude[this.id]?.state;
-        if (hadClaude) void api.invoke('claude:shell-prompt', this.id);
-        // The shell is back after Claude (exit, crash, or `claude` not found): don't resume it on the next start.
-        if (hadClaude || this.launched) {
-          this.launched = false;
-          endClaudeSession(this.id);
-        }
         const marker = this.term.registerMarker(0);
         if (marker) {
           this.prompts.push({ marker, exit: null });
           if (this.prompts.length > 2000) this.prompts.shift()!.marker.dispose();
         }
-      } else if (kind === 'B') {
-        this.promptEnd?.marker.dispose();
-        const marker = this.term.registerMarker(0);
-        this.promptEnd = marker ? { marker, x: this.term.buffer.active.cursorX } : null;
-        this.command = null;
-        this.promptSeen = true;
-        // The new shell is ready for input. Later, so the shell has handled this prompt before the keys arrive.
-        if (this.pendingRun) window.setTimeout(() => this.runPending(), 0);
-      } else if (kind === 'C') {
-        if (!this.command) this.startCommand();
-      } else if (kind === 'D') {
-        const code = parseInt(arg ?? '', 10);
-        this.commandEnded(Number.isNaN(code) ? 0 : code);
       }
       if (kind === 'D' && this.prompts.length > 0) {
         const last = this.prompts[this.prompts.length - 1]!;
@@ -717,14 +651,6 @@ export class TerminalController {
       if (m) patchRuntime(this.id, { branch: m[1]!.slice(0, 200) || undefined });
       return true;
     });
-    this.term.parser.registerOscHandler(7, (data) => {
-      const osc = parseOsc7(data);
-      const app = useApp.getState();
-      if (osc && isLocalOscHost(osc.host, app.hostname)) {
-        setLastCwd(this.id, shellPathToNative(osc.path, this.kind, app.platform, this.distro));
-      }
-      return true;
-    });
   }
 
   private jumpPrompt(dir: number): void {
@@ -737,50 +663,8 @@ export class TerminalController {
     else if (dir > 0) this.term.scrollToBottom();
   }
 
-  private startCommand(): void {
-    this.command = {
-      start: Date.now(),
-      interactive: this.term.buffer.active.type === 'alternate',
-      interrupted: false,
-    };
-  }
-
-  /**
-   * A command ended (OSC 133;D). One that ran long enough raises a notification, unless it was interactive (it took
-   * over the screen, or it was a Claude session: those have their own notifications and the user ended them).
-   */
-  private commandEnded(code: number): void {
-    const cmd = this.command;
-    this.command = null;
-    if (!cmd) return;
-    const elapsed = Date.now() - cmd.start;
-    const s = useApp.getState().settings;
-    if (!s.notifications || !s.notifyLongCommand || elapsed < s.notifyLongCommandSeconds * 1000) return;
-    if (cmd.interactive || cmd.interrupted || claudeSince(this.id, cmd.start)) return;
-    const duration = formatDuration(elapsed);
-    const title = code !== 0 ? t('notify.commandFailed', code, duration) : t('notify.commandOk', duration);
-    notify(this.id, 'command', title, this.commandText());
-  }
-
-  /** What the user typed after the last prompt (wrapped rows joined), at most 80 characters. */
-  private commandText(): string | undefined {
-    const p = this.promptEnd;
-    if (!p || p.marker.isDisposed || p.marker.line < 0) return undefined;
-    const b = this.term.buffer.normal;
-    let text = b.getLine(p.marker.line)?.translateToString(true, p.x) ?? '';
-    for (let i = p.marker.line + 1; i < b.length; i++) {
-      const line = b.getLine(i);
-      if (!line?.isWrapped) break;
-      text += line.translateToString(true);
-    }
-    const chars = Array.from(text.trim());
-    if (chars.length === 0) return undefined;
-    return chars.length > 80 ? chars.slice(0, 79).join('') + '…' : chars.join('');
-  }
-
+  /** The bell's sound or flash (the host raises its notification). */
   private bell(): void {
-    const name = findTerminal(this.id)?.terminal.name;
-    if (name) notify(this.id, 'bell', t('notify.bell', name));
     const mode = useApp.getState().settings.bell;
     if (mode === 'sound') void api.invoke('shell:beep');
     if (mode !== 'visual') return;
@@ -881,11 +765,6 @@ export class TerminalController {
       if (line) lines.push(line.translateToString(true));
     }
     return lines.join('\n').replace(/\s+$/, '');
-  }
-
-  /** Screen and recent scrollback with colors, for the restore snapshot. */
-  snapshot(): string {
-    return this.serializer.serialize({ scrollback: 1000, excludeAltBuffer: true, excludeModes: true });
   }
 
   /**

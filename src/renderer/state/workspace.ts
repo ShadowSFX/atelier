@@ -18,7 +18,7 @@ import { MAX_COLUMNS } from '@shared/constants';
 import type { LibraryEntry } from '@shared/library';
 import { isSessionId, launcher, type LauncherId } from '@shared/launchers';
 import { api } from '../lib/api';
-import { disposeTerminal, focusTerminal, getController, startTerminal } from '../terminal/registry';
+import { disposeTerminal, focusTerminal, startTerminal } from '../terminal/registry';
 import { confirmDialog, t, toast, useApp } from './app';
 import { entryById, op, openLibrary, useLibrary } from './library';
 
@@ -76,6 +76,8 @@ export async function loadWorkspace(): Promise<void> {
   api.on('app:open-project', (path) => void addProject(path));
   api.on('terminal:set-title', applyClaudeTitle);
   api.on('claude:session', recordClaudeSession);
+  api.on('terminal:cwd', setLastCwd);
+  api.on('claude:ended', endClaudeSession);
 }
 
 /** Saves right away (before quitting). */
@@ -196,13 +198,7 @@ export async function closeProject(
   }
   const inLibrary = useLibrary.getState().entries.some((e) => e.id === id);
   if (!forget && inLibrary && project.terminals.length > 0) {
-    // Screens first (the shells stop below), then the setup itself (main saves it right away).
-    await Promise.all(
-      project.terminals.map((term) => {
-        const c = getController(term.id);
-        return c ? api.invoke('snapshot:write', term.id, c.snapshot()).catch(() => undefined) : undefined;
-      }),
-    );
+    // The setup (main saves it right away); the host saves the screens as the shells stop below.
     await op({ op: 'remember', id, remembered: { terminals: project.terminals, layout: project.layout } });
   } else if (inLibrary) {
     await op({ op: 'remember', id, remembered: null });

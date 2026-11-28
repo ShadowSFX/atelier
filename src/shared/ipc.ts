@@ -5,7 +5,7 @@ import type { Profile, ShellKind } from './shell';
 import type { Library, LibraryEntry, LibraryOp, LocalFacts } from './library';
 import type { MovePlan, MoveProgress } from './move';
 import type { ClaudeUsage } from './usage';
-import type { Workspace } from './workspace';
+import type { ClaudeSessionRef, Workspace } from './workspace';
 
 /**
  * The IPC contract between the renderer and the processes behind it.
@@ -29,6 +29,64 @@ export interface SpawnRequest {
 export type SpawnResult =
   | { ok: true; pid: number; kind: ShellKind; distro?: string; cwd: string; cwdFallback: boolean }
   | { ok: false; error: string };
+
+/**
+ * A view asks the host for a terminal: the host starts it (restoring its last snapshot) unless it runs already, and
+ * answers with its screen. `restart`: replace the shell (or start a stopped one) keeping the screen above.
+ * The view's workspace is the live one (until the host owns it): it sends what the host needs to start the shell.
+ */
+export interface AttachRequest {
+  terminalId: string;
+  projectId: string;
+  name: string;
+  profileId: string;
+  cwd: string;
+  cols: number;
+  rows: number;
+  /** The Claude session to resume (already checked: no other terminal runs it). */
+  claude?: ClaudeSessionRef | null;
+  restart?: boolean;
+}
+
+export type TerminalStatus = 'starting' | 'running' | 'exited' | 'failed';
+
+/** What a terminal's shell is doing, from the host. `rev` orders reports (newer ones win). */
+export interface TerminalState {
+  terminalId: string;
+  rev: number;
+  status: TerminalStatus;
+  exitCode?: number;
+  error?: string;
+  kind?: ShellKind;
+  distro?: string;
+  /** The shell started in the home folder because this one doesn't exist (reported once). */
+  cwdFallback?: string;
+}
+
+export type AttachResult =
+  | {
+      ok: true;
+      /** The screen and scrollback to write into a reset xterm of cols × rows. */
+      screen: string;
+      /** Output up to this sequence number is in `screen`: data frames with `s <= seq` are skipped. */
+      seq: number;
+      cols: number;
+      rows: number;
+      state: TerminalState;
+    }
+  | { ok: false; error: string };
+
+/** Something a view may tell the user about (it words it in its own language and applies its own settings). */
+export type NotifyIntent =
+  | {
+      terminalId: string;
+      kind: 'command';
+      code: number;
+      elapsedMs: number;
+      /** What the user typed after the prompt (at most 80 characters). */
+      command?: string;
+    }
+  | { terminalId: string; kind: 'bell' };
 
 export type PasteContent =
   | { kind: 'files'; paths: string[] }
@@ -112,18 +170,14 @@ export interface HostInvoke {
   /** The renderer owns the live workspace; the host validates, persists (debounced) and mirrors it for the hub. */
   'workspace:save': (ws: Workspace) => void;
   'profiles:list': () => { profiles: Profile[]; defaultId: string };
-  'pty:spawn': (req: SpawnRequest) => SpawnResult;
+  'term:attach': (req: AttachRequest) => AttachResult;
   'pty:kill': (terminalId: string) => void;
   /** True when the terminal runs something besides its shell (used to confirm closing). */
   'pty:busy': (terminalIds: string[]) => string[];
   'fs:info': (path: string) => PathInfo;
-  'snapshot:read': (terminalId: string) => string | null;
-  'snapshot:write': (terminalId: string, data: string) => void;
   'snapshot:delete': (terminalId: string) => void;
   'window:set-visible-stats': (projectPath: string | null, terminalIds: string[]) => void;
   'claude:deliver-now': (terminalId: string) => void;
-  /** The shell's own prompt came back in a terminal that had a Claude session (it ended). */
-  'claude:shell-prompt': (terminalId: string) => void;
   /** The user looked at a terminal whose Claude session finished (done → idle). */
   'claude:seen': (terminalId: string) => void;
   /** Claude Code is on the PATH of the host's process (the + menu's Claude entries). */
@@ -138,7 +192,6 @@ export interface HostInvoke {
    * (opened and closed without typing anything), so `claude --resume` would refuse it: a new session starts instead.
    */
   'claude:prepare-resume': (sessionId: string) => { attach: string | null; fresh: boolean };
-  'term:read-reply': (reqId: number, text: string | null) => void;
 
   // ───────────── Project library ─────────────
   'library:load': () => Library;
@@ -216,22 +269,18 @@ export const HOST_INVOKE = {
   'workspace:load': true,
   'workspace:save': true,
   'profiles:list': true,
-  'pty:spawn': true,
+  'term:attach': true,
   'pty:kill': true,
   'pty:busy': true,
   'fs:info': true,
-  'snapshot:read': true,
-  'snapshot:write': true,
   'snapshot:delete': true,
   'window:set-visible-stats': true,
   'claude:deliver-now': true,
-  'claude:shell-prompt': true,
   'claude:seen': true,
   'claude:available': true,
   'claude:usage': true,
   'claude:sessions': true,
   'claude:prepare-resume': true,
-  'term:read-reply': true,
   'library:load': true,
   'library:update': true,
   'library:add': true,
@@ -290,8 +339,12 @@ export interface DiskInfo {
 export interface HostEvents {
   'stats:update': (s: StatsSnapshot) => void;
   'claude:status': (s: ClaudeStatus) => void;
-  /** The hub needs the text of a terminal (atelier_read_output). Reply with 'term:read-reply'. */
-  'term:read-request': (reqId: number, terminalId: string, lines: number) => void;
+  'terminal:state': (s: TerminalState) => void;
+  /** The shell reported its working directory (OSC 7): the next start opens there. */
+  'terminal:cwd': (terminalId: string, path: string) => void;
+  /** The shell's prompt came back after a Claude session (it ended): don't resume it on the next start. */
+  'claude:ended': (terminalId: string) => void;
+  'notify:intent': (n: NotifyIntent) => void;
   /** The Claude session of a terminal named it (atelier_set_title). Ignored when the user named it by hand. */
   'terminal:set-title': (terminalId: string, title: string) => void;
   /** A Claude session started in a terminal: remember it so the terminal resumes it after a restart. */
@@ -323,7 +376,10 @@ export type Events = HostEvents & ClientEvents;
 export const HOST_EVENTS = {
   'stats:update': true,
   'claude:status': true,
-  'term:read-request': true,
+  'terminal:state': true,
+  'terminal:cwd': true,
+  'claude:ended': true,
+  'notify:intent': true,
   'terminal:set-title': true,
   'claude:session': true,
   'claude:usage': true,
@@ -347,7 +403,8 @@ export type HostEmit = <K extends keyof HostEvents>(channel: K, ...args: Paramet
 
 /** Messages on the PTY MessagePort. */
 export type PtyFrame =
-  | { t: 'data'; id: string; d: string }
+  /** `s`: the terminal's output sequence number after this chunk (characters since its screen began). */
+  | { t: 'data'; id: string; d: string; s: number }
   | { t: 'exit'; id: string; code: number }
   | { t: 'input'; id: string; d: string }
   | { t: 'resize'; id: string; cols: number; rows: number }

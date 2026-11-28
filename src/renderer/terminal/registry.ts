@@ -1,8 +1,8 @@
-import { WEBGL_LRU_EXTRA, SNAPSHOT_INTERVAL_MS } from '@shared/constants';
+import { WEBGL_LRU_EXTRA } from '@shared/constants';
 import { api } from '../lib/api';
 import { useApp } from '../state/app';
 import { forgetNotifications, recentNotifications } from '../state/notifications';
-import { dropRuntime } from '../state/runtime';
+import { applyTerminalState, dropRuntime } from '../state/runtime';
 import { TerminalController } from './TerminalController';
 
 /**
@@ -53,7 +53,7 @@ export function focusTerminal(id: string): void {
   controllers.get(id)?.focus();
 }
 
-/** Closes a terminal for good: kills its shell, drops its xterm and (optionally) its snapshot. */
+/** Closes a terminal: kills its shell (the host saves its screen), drops its xterm and (optionally) its snapshot. */
 export function disposeTerminal(id: string, deleteSnapshot: boolean): void {
   void api.invoke('pty:kill', id);
   if (deleteSnapshot) void api.invoke('snapshot:delete', id);
@@ -108,20 +108,13 @@ export function applyThemeToAll(): void {
   }
 }
 
-/** Saves the snapshot of every terminal that printed something since its last save. */
-export async function saveSnapshots(all = false): Promise<void> {
-  await Promise.all(
-    [...controllers.values()]
-      .filter((c) => all || c.dirty)
-      .map((c) => {
-        c.dirty = false;
-        return api.invoke('snapshot:write', c.id, c.snapshot());
-      }),
-  );
-}
-
-export function startSnapshotTimer(): void {
-  window.setInterval(() => void saveSnapshots(), SNAPSHOT_INTERVAL_MS);
+/** The host's reports on the shells (the host saves the screens: snapshots are not the window's business). */
+export function initTerminalEvents(): void {
+  api.on('terminal:state', (s) => {
+    const c = controllers.get(s.terminalId);
+    if (c) c.applyState(s);
+    else applyTerminalState(s);
+  });
 }
 
 /** Read-only inspection hook used by the end-to-end tests (WebGL draws text on a canvas, not in the DOM). */

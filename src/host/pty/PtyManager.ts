@@ -9,7 +9,7 @@ import {
   PTY_BATCH_MS,
   PTY_KILL_WAIT_MS,
 } from '@shared/constants';
-import type { PtyFrame, SpawnRequest, SpawnResult } from '@shared/ipc';
+import type { SpawnRequest, SpawnResult } from '@shared/ipc';
 import { filterLaunchEnv } from '@shared/launchers';
 import type { Profile } from '@shared/shell';
 import { log } from '../log';
@@ -23,18 +23,12 @@ interface Session {
   proc: pty.IPty;
   pending: string;
   flushTimer: NodeJS.Timeout | null;
-  /** Characters sent to the renderer and not yet acknowledged (written by xterm). */
+  /** Characters sent to the view and not yet acknowledged (written by its xterm). */
   unacked: number;
+  /** Characters the host's own screen (headless xterm) has not parsed yet. */
+  backlog: number;
   paused: boolean;
   exited: boolean;
-}
-
-/** The end of a MessageChannel the renderer's terminals use (Electron's MessagePortMain has this shape). */
-export interface PtyPort {
-  postMessage(message: unknown): void;
-  on(event: 'message', listener: (e: { data: unknown }) => void): unknown;
-  start(): void;
-  close(): void;
 }
 
 export interface PtyEnvProvider {
@@ -80,19 +74,24 @@ function isDirectory(path: string): boolean {
 }
 
 /**
- * Owns every shell process. Output is merged for PTY_BATCH_MS and sent through the window's MessagePort;
- * xterm acknowledges what it has written and the PTY is paused while the backlog is above FLOW_HIGH_WATER,
- * so a flood (`cat` of a huge file) never freezes the UI or grows memory without bound.
+ * Where a terminal's output goes once batched (the host's screen and the views). Returns true when a view was sent
+ * the chunk: its xterm will acknowledge it.
+ */
+export type PtySink = (terminalId: string, data: string) => boolean;
+
+/**
+ * Owns every shell process. Output is merged for PTY_BATCH_MS and handed to the sink; the view's xterm acknowledges
+ * what it has written and the PTY is paused while the view or the host's own screen is FLOW_HIGH_WATER behind, so a
+ * flood (`cat` of a huge file) never freezes the UI or grows memory without bound.
  */
 export class PtyManager extends EventEmitter<{
-  input: [id: string, data: string];
   exit: [id: string, code: number];
   spawned: [id: string, projectId: string];
 }> {
   private readonly sessions = new Map<string, Session>();
   /** Bumped by every spawn and kill of a terminal: a spawn that was overtaken while awaiting gives up. */
   private readonly generation = new Map<string, number>();
-  private port: PtyPort | null = null;
+  private sink: PtySink = () => false;
   /**
    * Windows: shells are killed and spawned one at a time. node-pty's ConPTY keeps every pty in a global list that its
    * exit threads (one per shell) edit without a lock (conpty.cc remove_pty_baton): shells dying together corrupt it
@@ -108,15 +107,41 @@ export class PtyManager extends EventEmitter<{
     super();
   }
 
-  attachPort(port: PtyPort): void {
-    this.port?.close();
-    this.port = port;
-    port.on('message', (e) => this.onFrame(e.data as PtyFrame));
-    port.start();
-    // Frames sent to a previous port will never be acknowledged.
+  setSink(sink: PtySink): void {
+    this.sink = sink;
+  }
+
+  /** A new view replaced the old one: what was sent to the old one will never be acknowledged. */
+  resetAcks(): void {
     for (const s of this.sessions.values()) {
       s.unacked = 0;
-      this.resumeIfPaused(s);
+      this.balance(s);
+    }
+  }
+
+  /** The view wrote `n` characters. */
+  ack(id: string, n: number): void {
+    const s = this.sessions.get(id);
+    if (!s) return;
+    s.unacked = Math.max(0, s.unacked - n);
+    this.balance(s);
+  }
+
+  /** The host's screen has this many characters of the terminal still to parse. */
+  setBacklog(id: string, n: number): void {
+    const s = this.sessions.get(id);
+    if (!s) return;
+    s.backlog = n;
+    this.balance(s);
+  }
+
+  resize(id: string, cols: number, rows: number): void {
+    const s = this.sessions.get(id);
+    if (!s || s.exited || cols < 2 || rows < 1) return;
+    try {
+      s.proc.resize(cols, rows);
+    } catch (err) {
+      log.warn('pty resize failed', err);
     }
   }
 
@@ -183,6 +208,7 @@ export class PtyManager extends EventEmitter<{
       pending: '',
       flushTimer: null,
       unacked: 0,
+      backlog: 0,
       paused: false,
       exited: false,
     };
@@ -192,7 +218,6 @@ export class PtyManager extends EventEmitter<{
       s.exited = true;
       if (this.sessions.get(s.id) !== s) return; // killed, or replaced by a restart
       this.flush(s);
-      this.send({ t: 'exit', id: s.id, code: exitCode });
       this.sessions.delete(s.id);
       this.emit('exit', s.id, exitCode);
     });
@@ -210,11 +235,7 @@ export class PtyManager extends EventEmitter<{
   private onData(s: Session, d: string): void {
     if (this.sessions.get(s.id) !== s) return; // output of a killed or replaced process
     s.pending += d;
-    s.unacked += d.length;
-    if (!s.paused && s.unacked > FLOW_HIGH_WATER) {
-      s.paused = true;
-      s.proc.pause();
-    }
+    this.balance(s);
     s.flushTimer ??= setTimeout(() => this.flush(s), PTY_BATCH_MS);
   }
 
@@ -224,51 +245,21 @@ export class PtyManager extends EventEmitter<{
     if (!s.pending) return;
     const d = s.pending;
     s.pending = '';
-    if (!this.send({ t: 'data', id: s.id, d })) {
-      // No window to receive it: don't stall the shell waiting for acks that will never come.
-      s.unacked = 0;
-      this.resumeIfPaused(s);
-    }
+    // Not sent to a view (none attached): nobody will acknowledge it, only the host's screen holds the shell back.
+    if (this.sink(s.id, d)) s.unacked += d.length;
+    this.balance(s);
   }
 
-  private send(frame: PtyFrame): boolean {
-    if (!this.port) return false;
-    try {
-      this.port.postMessage(frame);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  private resumeIfPaused(s: Session): void {
-    if (s.paused && s.unacked < FLOW_LOW_WATER) {
+  /** Pauses the shell while its output is too far ahead of the view or the host's screen, resumes once caught up. */
+  private balance(s: Session): void {
+    if (s.exited) return;
+    const behind = Math.max(s.unacked, s.backlog) + s.pending.length;
+    if (!s.paused && behind > FLOW_HIGH_WATER) {
+      s.paused = true;
+      s.proc.pause();
+    } else if (s.paused && behind < FLOW_LOW_WATER) {
       s.paused = false;
       s.proc.resume();
-    }
-  }
-
-  private onFrame(f: PtyFrame): void {
-    const s = this.sessions.get(f.id);
-    if (!s) return;
-    switch (f.t) {
-      case 'input':
-        this.write(f.id, f.d);
-        this.emit('input', f.id, f.d);
-        break;
-      case 'resize':
-        if (f.cols >= 2 && f.rows >= 1 && !s.exited) {
-          try {
-            s.proc.resize(f.cols, f.rows);
-          } catch (err) {
-            log.warn('pty resize failed', err);
-          }
-        }
-        break;
-      case 'ack':
-        s.unacked = Math.max(0, s.unacked - f.n);
-        this.resumeIfPaused(s);
-        break;
     }
   }
 

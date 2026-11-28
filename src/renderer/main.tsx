@@ -10,10 +10,11 @@ import { initNotifications } from './state/notifications';
 import { initRuntimeEvents } from './state/runtime';
 import { loadLibrary, openLibrary } from './state/library';
 import { loadWorkspace, useWorkspace } from './state/workspace';
-import { startSnapshotTimer } from './terminal/registry';
+import { initTerminalEvents } from './terminal/registry';
 
 async function boot(): Promise<void> {
   initRuntimeEvents();
+  initTerminalEvents();
   initNotifications();
   await loadApp();
   createRoot(document.getElementById('root')!).render(
@@ -25,7 +26,6 @@ async function boot(): Promise<void> {
   await loadWorkspace();
   // Nothing open: start on the library.
   if (useWorkspace.getState().projects.length === 0) openLibrary();
-  startSnapshotTimer();
 }
 
 void boot();
