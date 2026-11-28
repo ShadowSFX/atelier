@@ -15,12 +15,12 @@ import { newEntry, type Library } from '@shared/library';
 import type { MoveProgress } from '@shared/move';
 import type { Workspace } from '@shared/workspace';
 
-vi.mock('../../src/main/log', () => ({ log: { warn() {}, error() {}, info() {} } }));
+vi.mock('../../src/host/log', () => ({ log: { warn() {}, error() {}, info() {} } }));
 const { claudeDirsFor, migrateClaudeDirs, migrateClaudeJson } =
-  await import('../../src/main/library/claudeData');
-const { copyTree, treeSize } = await import('../../src/main/library/copyTree');
-const { LibraryService } = await import('../../src/main/library/LibraryService');
-const { Mover } = await import('../../src/main/library/move');
+  await import('../../src/host/library/claudeData');
+const { copyTree, treeSize } = await import('../../src/host/library/copyTree');
+const { LibraryService } = await import('../../src/host/library/LibraryService');
+const { Mover } = await import('../../src/host/library/move');
 
 const base = mkdtempSync(join(tmpdir(), 'atelier-library-'));
 afterAll(() => rmSync(base, { recursive: true, force: true }));

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { writeClaudeFiles } from '../../src/main/claude/integration';
+import { writeClaudeFiles } from '../../src/host/claude/integration';
 
 const dir = mkdtempSync(join(tmpdir(), 'atelier-claude-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));

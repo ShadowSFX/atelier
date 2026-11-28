@@ -11,24 +11,24 @@ import { resolveLang } from '@shared/i18n';
 import { parseSettings, type Settings } from '@shared/settings';
 import { liveUsage, type ClaudeUsage } from '@shared/usage';
 import { isSessionId, parseWorkspace, type Workspace } from '@shared/workspace';
-import { writeClaudeFiles, type ClaudeFiles } from './claude/integration';
-import { claudeRunner, createResumePreparer, type ResumePlan } from './claude/background';
-import { claudeConfigDir, hasConversation, listClaudeSessions } from './claude/sessions';
-import { UsageService } from './claude/usage';
+import { writeClaudeFiles, type ClaudeFiles } from '../host/claude/integration';
+import { claudeRunner, createResumePreparer, type ResumePlan } from '../host/claude/background';
+import { claudeConfigDir, hasConversation, listClaudeSessions } from '../host/claude/sessions';
+import { UsageService } from '../host/claude/usage';
 import { ClipboardService } from './clipboard';
-import { Delivery } from './hub/Delivery';
-import { HubServer } from './hub/HubServer';
+import { Delivery } from '../host/hub/Delivery';
+import { HubServer } from '../host/hub/HubServer';
 import { startLibrary } from './library/register';
 import { handle, send, setTrustedOrigin } from './ipc';
 import { log } from './log';
 import { Notifier, registerAppId } from './notifier';
-import { ProfileRegistry, which } from './pty/profiles';
-import { baseEnv, PtyManager } from './pty/PtyManager';
-import { installShellScripts } from './shell/integration';
+import { ProfileRegistry, which } from '../host/pty/profiles';
+import { baseEnv, PtyManager } from '../host/pty/PtyManager';
+import { installShellScripts } from '../host/shell/integration';
 import { repairShortcuts, setWindowAppDetails } from './shortcuts';
-import { StatsService } from './stats/StatsService';
-import { JsonStore } from './store/JsonStore';
-import { SnapshotStore } from './store/snapshots';
+import { StatsService } from '../host/stats/StatsService';
+import { JsonStore } from '../host/store/JsonStore';
+import { SnapshotStore } from '../host/store/snapshots';
 import { startUpdater } from './updater';
 import { createMainWindow } from './window';
 
@@ -230,6 +230,7 @@ async function main(): Promise<void> {
   const stats = new StatsService(
     () => ptys.pids(),
     (s) => send(win, 'stats:update', s),
+    () => app.getAppMetrics().reduce((sum, m) => sum + m.memory.workingSetSize * 1024, 0),
   );
   const updater = startUpdater((s) => send(win, 'update:status', s));
 

@@ -1,6 +1,5 @@
 import { statfsSync } from 'node:fs';
 import { cpus, freemem, totalmem } from 'node:os';
-import { app } from 'electron';
 import { STATS_INTERVAL_MS } from '@shared/constants';
 import type { StatsSnapshot, TerminalStats } from '@shared/ipc';
 import { log } from '../log';
@@ -33,6 +32,8 @@ export class StatsService {
   constructor(
     private readonly shellPids: () => Map<string, number>,
     private readonly emit: (s: StatsSnapshot) => void,
+    /** Memory used by Atelier's own processes (bytes); the composing process knows how to measure it. */
+    private readonly appMemory: () => number = () => process.memoryUsage().rss,
   ) {}
 
   /** What the window shows: the active project's directory (disk) and its terminals. */
@@ -81,7 +82,7 @@ export class StatsService {
       }
     }
 
-    const appMemory = app.getAppMetrics().reduce((sum, m) => sum + m.memory.workingSetSize * 1024, 0);
+    const appMemory = this.appMemory();
     return {
       cpu: Math.min(1, Math.max(0, cpu)),
       memTotal: totalmem(),

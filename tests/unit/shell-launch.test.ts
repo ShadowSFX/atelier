@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CODE_MODE_ENV } from '@shared/launchers';
 import type { Profile } from '@shared/shell';
-import { buildLaunch, type ShellScripts } from '../../src/main/shell/integration';
+import { buildLaunch, type ShellScripts } from '../../src/host/shell/integration';
 
 const scripts: ShellScripts = {
   dir: 'C:\\data\\shell',

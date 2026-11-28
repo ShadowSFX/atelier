@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { BrowserWindow, screen, session, shell } from 'electron';
 import { z } from 'zod';
-import { JsonStore } from './store/JsonStore';
+import { JsonStore } from '../host/store/JsonStore';
 
 const Bounds = z.object({
   x: z.number().optional(),

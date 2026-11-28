@@ -18,6 +18,19 @@ export default tseslint.config(
     },
   },
   {
+    // The host core must also run as plain Node (a headless host, ELECTRON_RUN_AS_NODE): no Electron in it.
+    files: ['src/host/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: ['electron', 'electron-log', 'electron-log/main', 'original-fs', 'electron-updater'],
+          patterns: [{ group: ['**/main/*', '**/renderer/*', '**/preload/*'], message: 'src/host must not depend on the Electron layers.' }],
+        },
+      ],
+    },
+  },
+  {
     files: ['src/renderer/**/*.tsx', 'src/renderer/**/*.ts'],
     plugins: { 'react-hooks': reactHooks },
     rules: reactHooks.configs.recommended.rules,

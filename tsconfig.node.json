@@ -5,5 +5,5 @@
     "lib": ["ES2023"],
     "types": ["node"]
   },
-  "include": ["src/main/**/*", "src/preload/**/*", "src/agent/**/*", "src/shared/**/*", "electron.vite.config.ts", "vitest.config.mts", "playwright.config.ts", "tests/**/*"]
+  "include": ["src/main/**/*", "src/host/**/*", "src/preload/**/*", "src/agent/**/*", "src/shared/**/*", "electron.vite.config.ts", "vitest.config.mts", "playwright.config.ts", "tests/**/*"]
 }

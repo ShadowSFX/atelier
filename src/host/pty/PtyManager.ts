@@ -1,7 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import type { MessagePortMain } from 'electron';
 import * as pty from 'node-pty';
 import {
   FLOW_HIGH_WATER,
@@ -28,6 +27,14 @@ interface Session {
   unacked: number;
   paused: boolean;
   exited: boolean;
+}
+
+/** The end of a MessageChannel the renderer's terminals use (Electron's MessagePortMain has this shape). */
+export interface PtyPort {
+  postMessage(message: unknown): void;
+  on(event: 'message', listener: (e: { data: unknown }) => void): unknown;
+  start(): void;
+  close(): void;
 }
 
 export interface PtyEnvProvider {
@@ -85,7 +92,7 @@ export class PtyManager extends EventEmitter<{
   private readonly sessions = new Map<string, Session>();
   /** Bumped by every spawn and kill of a terminal: a spawn that was overtaken while awaiting gives up. */
   private readonly generation = new Map<string, number>();
-  private port: MessagePortMain | null = null;
+  private port: PtyPort | null = null;
   /**
    * Windows: shells are killed and spawned one at a time. node-pty's ConPTY keeps every pty in a global list that its
    * exit threads (one per shell) edit without a lock (conpty.cc remove_pty_baton): shells dying together corrupt it
@@ -101,7 +108,7 @@ export class PtyManager extends EventEmitter<{
     super();
   }
 
-  attachPort(port: MessagePortMain): void {
+  attachPort(port: PtyPort): void {
     this.port?.close();
     this.port = port;
     port.on('message', (e) => this.onFrame(e.data as PtyFrame));

@@ -6,14 +6,14 @@ import { parseBackgroundSessions } from '@shared/launchers';
 import { findByPath, parseOp, type Library } from '@shared/library';
 import type { Workspace } from '@shared/workspace';
 import type { ClaudeState } from '@shared/ipc';
-import { claudeRunner } from '../claude/background';
-import { claudeConfigDir } from '../claude/sessions';
+import { claudeRunner } from '../../host/claude/background';
+import { claudeConfigDir } from '../../host/claude/sessions';
 import { handle } from '../ipc';
 import { log } from '../log';
-import { baseEnv } from '../pty/PtyManager';
-import { analyzeFolder } from './analyze';
-import { LibraryService } from './LibraryService';
-import { Mover } from './move';
+import { baseEnv } from '../../host/pty/PtyManager';
+import { analyzeFolder } from '../../host/library/analyze';
+import { LibraryService } from '../../host/library/LibraryService';
+import { Mover } from '../../host/library/move';
 
 /** Folders a scan lists at most, and how long each one's file walk may take. */
 const SCAN_MAX = 300;

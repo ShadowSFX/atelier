@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HUB_RATE_PER_MINUTE } from '@shared/constants';
 import type { ClaudeStatus } from '@shared/ipc';
-import { Delivery } from '../../src/main/hub/Delivery';
+import { Delivery } from '../../src/host/hub/Delivery';
 
 const PEERS: Record<string, { id: string; name: string; color: null; cwd: null }[]> = {
   A: [

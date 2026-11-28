@@ -100,7 +100,7 @@ describe('hub framing', () => {
 });
 
 describe('shell scripts', () => {
-  const dir = join(__dirname, '../../src/main/shell/scripts');
+  const dir = join(__dirname, '../../src/host/shell/scripts');
 
   it('PowerShell script is ASCII only (PowerShell 5.1 reads BOM-less files in the ANSI code page)', () => {
     const ps = readFileSync(join(dir, 'atelier.ps1'), 'utf8');

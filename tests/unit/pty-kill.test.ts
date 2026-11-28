@@ -31,12 +31,12 @@ class FakePty {
 }
 
 vi.mock('node-pty', () => ({ spawn: () => new FakePty() }));
-vi.mock('../../src/main/log', () => ({ log: { warn() {}, error() {}, info() {} } }));
-vi.mock('../../src/main/shell/integration', () => ({
+vi.mock('../../src/host/log', () => ({ log: { warn() {}, error() {}, info() {} } }));
+vi.mock('../../src/host/shell/integration', () => ({
   buildLaunch: () => ({ file: 'shell.exe', args: [], cwd: '.', env: {} }),
 }));
 
-const { PtyManager } = await import('../../src/main/pty/PtyManager');
+const { PtyManager } = await import('../../src/host/pty/PtyManager');
 
 const profile = { id: 'p', name: 'Shell', file: 'shell.exe', args: [], kind: 'pwsh' };
 const manager = () =>

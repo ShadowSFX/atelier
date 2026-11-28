@@ -3,7 +3,7 @@ import type { LanguageShare, ProjectKind } from './library';
 
 /**
  * Local project analysis, the pure part: what a folder's manifests, top-level names and file extensions say about
- * its stack and kind. main/library/analyze.ts gathers the inputs (bounded reads) and stores the result as LocalFacts.
+ * its stack and kind. host/library/analyze.ts gathers the inputs (bounded reads) and stores the result as LocalFacts.
  */
 
 export interface FolderProbe {

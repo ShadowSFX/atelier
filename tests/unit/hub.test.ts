@@ -2,12 +2,12 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { PeerInfo, SendReport } from '@shared/hub';
 import type { ClaudeUsage } from '@shared/usage';
 
-vi.mock('../../src/main/log', () => ({
+vi.mock('../../src/host/log', () => ({
   log: { warn: () => undefined, error: () => undefined, info: () => undefined },
 }));
 
-const { Delivery } = await import('../../src/main/hub/Delivery');
-const { HubServer } = await import('../../src/main/hub/HubServer');
+const { Delivery } = await import('../../src/host/hub/Delivery');
+const { HubServer } = await import('../../src/host/hub/HubServer');
 const { HubClient, sendOnce } = await import('../../src/agent/hubClient');
 
 const peers: Record<string, string[]> = { A: ['a1', 'a2'], B: ['b1'] };

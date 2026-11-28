@@ -5,9 +5,9 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import { SESSIONS_MAX } from '@shared/constants';
 import { claudeProjectDirName } from '@shared/launchers';
 
-vi.mock('../../src/main/log', () => ({ log: { warn() {}, error() {}, info() {} } }));
+vi.mock('../../src/host/log', () => ({ log: { warn() {}, error() {}, info() {} } }));
 const { claudeConfigDir, hasConversation, listClaudeSessions } =
-  await import('../../src/main/claude/sessions');
+  await import('../../src/host/claude/sessions');
 
 const base = mkdtempSync(join(tmpdir(), 'atelier-sessions-'));
 afterAll(() => rmSync(base, { recursive: true, force: true }));

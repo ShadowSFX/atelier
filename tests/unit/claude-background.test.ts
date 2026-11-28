@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../src/main/log', () => ({ log: { warn() {}, error() {}, info() {} } }));
-const { claudeRunner, createResumePreparer } = await import('../../src/main/claude/background');
+vi.mock('../../src/host/log', () => ({ log: { warn() {}, error() {}, info() {} } }));
+const { claudeRunner, createResumePreparer } = await import('../../src/host/claude/background');
 
 const base = mkdtempSync(join(tmpdir(), 'atelier-bg-'));
 afterAll(() => rmSync(base, { recursive: true, force: true }));

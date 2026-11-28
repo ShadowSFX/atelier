@@ -38,7 +38,7 @@ import {
   type UpdatePlan,
 } from '@shared/update';
 import { canWrite } from './dataDir';
-import { startHidden } from './hiddenProcess';
+import { startHidden } from '../host/hiddenProcess';
 import { log } from './log';
 
 /** GitHub API and checksum requests; the exe download has a stall watchdog instead. */

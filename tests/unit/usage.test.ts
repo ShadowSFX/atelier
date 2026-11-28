@@ -9,7 +9,7 @@ import {
   type ClaudeUsage,
 } from '@shared/usage';
 import { statusLineSources } from '../../src/agent/statusSources';
-import { UsageService } from '../../src/main/claude/usage';
+import { UsageService } from '../../src/host/claude/usage';
 
 const NOW = Date.UTC(2026, 10, 26, 12, 0, 0);
 const sec = (ms: number) => ms / 1000;
