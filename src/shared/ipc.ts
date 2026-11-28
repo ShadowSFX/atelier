@@ -7,7 +7,14 @@ import type { MovePlan, MoveProgress } from './move';
 import type { ClaudeUsage } from './usage';
 import type { ClaudeSessionRef, Workspace } from './workspace';
 import type { WorkspaceOp } from './workspaceSync';
-import type { RemoteAdminStatus } from './remote';
+import type {
+  ConnectAnswer,
+  ConnectionState,
+  ConnectRequest,
+  RemoteAdminStatus,
+  SavedHostView,
+  WindowHost,
+} from './remote';
 
 /**
  * The IPC contract between the renderer and the processes behind it.
@@ -275,6 +282,19 @@ export interface ClientInvoke {
   'remote:kick': (clientId: string) => RemoteAdminStatus;
   /** Windows: lets the port through the firewall (asks for elevation once). */
   'remote:open-firewall': () => boolean;
+
+  // ───────────── This window on another Atelier ─────────────
+  /** The host this window shows: this computer's, or the remote one it is connected to. */
+  'host:info': () => WindowHost;
+  /** Connects to another Atelier; on success the window reloads on it. */
+  'remote:connect': (req: ConnectRequest) => ConnectAnswer;
+  /** Back to this computer's host (the window reloads). */
+  'remote:disconnect': () => void;
+  'remote:connection': () => ConnectionState;
+  'remote:hosts': () => SavedHostView[];
+  'remote:forget': (id: string) => SavedHostView[];
+  /** A desktop notification of this computer's terminals was clicked while remote: the terminal to show. */
+  'app:take-activation': () => string | null;
 }
 
 /**
@@ -338,6 +358,13 @@ export const CLIENT_INVOKE = {
   'remote:revoke': true,
   'remote:kick': true,
   'remote:open-firewall': true,
+  'host:info': true,
+  'remote:connect': true,
+  'remote:disconnect': true,
+  'remote:connection': true,
+  'remote:hosts': true,
+  'remote:forget': true,
+  'app:take-activation': true,
 } as const satisfies Record<keyof ClientInvoke, true>;
 
 /** Handler map for a set of channels (sync or async). */
@@ -391,6 +418,8 @@ export interface ClientEvents {
   'notify:activate': (terminalId: string) => void;
   /** Remote access to this computer changed (a client connected, a device was revoked…). */
   'remote:changed': (s: RemoteAdminStatus) => void;
+  /** This window's connection to another Atelier changed (reconnecting, failed, back to local). */
+  'remote:connection': (s: ConnectionState) => void;
 }
 
 export type Events = HostEvents & ClientEvents;
@@ -416,6 +445,7 @@ export const CLIENT_EVENTS = {
   'update:status': true,
   'notify:activate': true,
   'remote:changed': true,
+  'remote:connection': true,
 } as const satisfies Record<keyof ClientEvents, true>;
 
 /** Emits a host event to the views attached to the host. */

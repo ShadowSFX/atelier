@@ -9,7 +9,9 @@ import { loadApp } from './state/app';
 import { initNotifications } from './state/notifications';
 import { initRuntimeEvents } from './state/runtime';
 import { loadLibrary, openLibrary } from './state/library';
-import { loadWorkspace, useWorkspace } from './state/workspace';
+import { loadRemote } from './state/remote';
+import { loadWorkspace, selectTerminal, useWorkspace } from './state/workspace';
+import { api } from './lib/api';
 import { initTerminalEvents } from './terminal/registry';
 
 async function boot(): Promise<void> {
@@ -24,6 +26,10 @@ async function boot(): Promise<void> {
   );
   await loadLibrary();
   await loadWorkspace();
+  void loadRemote();
+  // Back from another computer for one of this computer's notifications: show its terminal.
+  const activation = await api.invoke('app:take-activation').catch(() => null);
+  if (activation) selectTerminal(activation);
   // Nothing open: start on the library.
   if (useWorkspace.getState().projects.length === 0) openLibrary();
 }

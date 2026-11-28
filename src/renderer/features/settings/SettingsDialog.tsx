@@ -1,9 +1,19 @@
 import { Dismiss16Regular } from '@fluentui/react-icons';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { SCHEMES } from '@shared/schemes';
 import type { Settings } from '@shared/settings';
 import { Button, cx, IconButton } from '../../components/Button';
 import { checkForUpdates, installOnThisComputer, saveSettings, useApp, useT } from '../../state/app';
+import {
+  configureRemote,
+  kickClient,
+  openFirewall,
+  revokeDevice,
+  setRemotePassword,
+  useRemote,
+} from '../../state/remote';
+import { relativeTime } from '../../lib/format';
+import r from '../remote/Remote.module.css';
 import s from './Settings.module.css';
 
 function Row({
@@ -483,6 +493,8 @@ export function SettingsDialog() {
               <span />
             </Row>
           )}
+
+          <RemoteAccess />
         </div>
         <div className={s.foot}>
           <span>Atelier {version}</span>
@@ -502,5 +514,139 @@ export function SettingsDialog() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** "AA:BB:…" in groups of four bytes, to compare by eye with what a connecting computer shows. */
+function fingerprintGroups(fp: string): string {
+  const bytes = fp.split(':');
+  const out: string[] = [];
+  for (let i = 0; i < bytes.length; i += 4) out.push(bytes.slice(i, i + 4).join(''));
+  return out.join(' ');
+}
+
+/** Remote access to this computer: on or off, its password, where it listens, who is connected and who may be. */
+function RemoteAccess() {
+  const t = useT();
+  const st = useRemote((x) => x.admin);
+  const platform = useApp((x) => x.platform);
+  const remoteWindow = useApp((x) => x.host.remote);
+  const lang = useApp((x) => x.lang);
+  const [password, setPassword] = useState('');
+  // Managed only from this computer's own window (not while it shows another one).
+  if (!st || remoteWindow) return null;
+  const { config } = st;
+  const loopback = config.bind === '127.0.0.1' || config.bind === '::1' || config.bind === 'localhost';
+  const where = `${config.bind}:${st.listeningPort ?? config.port}`;
+  return (
+    <>
+      <div className={s.section}>{t('remote.section')}</div>
+      <Row
+        label={t('remote.enable')}
+        hint={st.hasPassword ? t('remote.enableHint') : t('remote.needsPassword')}
+      >
+        <Switch
+          label={t('remote.enable')}
+          value={config.enabled}
+          onChange={(v) => void configureRemote({ enabled: v })}
+        />
+      </Row>
+      <Row label={t('remote.password')} hint={t('remote.passwordHint')}>
+        <form
+          className={r.passwordRow}
+          onSubmit={(e) => {
+            e.preventDefault();
+            void setRemotePassword(password).then((ok) => ok && setPassword(''));
+          }}
+        >
+          <input
+            className={s.number}
+            style={{ width: 150, textAlign: 'left' }}
+            type="password"
+            value={password}
+            aria-label={t('remote.password')}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <Button type="submit" disabled={!password}>
+            {st.hasPassword ? t('remote.passwordChange') : t('remote.passwordSet')}
+          </Button>
+        </form>
+      </Row>
+      <Row label={t('remote.listen')} hint={loopback ? t('remote.listenHint', config.port) : undefined}>
+        <select
+          className={s.select}
+          value={loopback ? '127.0.0.1' : config.bind === '0.0.0.0' ? '0.0.0.0' : config.bind}
+          onChange={(e) => void configureRemote({ bind: e.target.value })}
+        >
+          <option value="127.0.0.1">{t('remote.listenLoopback')}</option>
+          <option value="0.0.0.0">{t('remote.listenAll')}</option>
+          {!loopback && config.bind !== '0.0.0.0' && <option value={config.bind}>{config.bind}</option>}
+        </select>
+      </Row>
+      <Row label={t('remote.port')}>
+        <NumberInput
+          value={config.port}
+          min={1024}
+          max={65535}
+          label={t('remote.port')}
+          onChange={(v) => void configureRemote({ port: v })}
+        />
+      </Row>
+      {platform === 'win32' && !loopback && (
+        <Row label={t('remote.firewall')}>
+          <Button onClick={() => void openFirewall()}>{t('remote.firewall')}</Button>
+        </Row>
+      )}
+      {config.enabled && (
+        <Row label=" ">
+          <span className={cx(r.status, st.listening ? r.statusOn : r.statusOff)} role="status">
+            {st.listening
+              ? t('remote.listening', where)
+              : t('remote.notListening', st.error ?? t('remote.needsPassword'))}
+          </span>
+        </Row>
+      )}
+      {st.fingerprint && (
+        <Row label={t('remote.fingerprint')} hint={t('remote.fingerprintHint')}>
+          <span className={r.mono} style={{ userSelect: 'text', maxWidth: 300 }}>
+            {fingerprintGroups(st.fingerprint)}
+          </span>
+        </Row>
+      )}
+      <Row label={t('remote.clients')}>
+        <div className={r.list}>
+          {st.clients.length === 0 && <span className={r.empty}>{t('remote.noClients')}</span>}
+          {st.clients.map((c) => (
+            <div key={c.id} className={r.listRow}>
+              <div className={r.listMain}>
+                <div>{c.deviceName}</div>
+                <div className={r.listMeta}>
+                  {c.address}, {t('remote.since', relativeTime(c.since, lang))}
+                </div>
+              </div>
+              <Button variant="subtle" onClick={() => void kickClient(c.id)}>
+                {t('remote.kick')}
+              </Button>
+            </div>
+          ))}
+        </div>
+      </Row>
+      <Row label={t('remote.devices')}>
+        <div className={r.list}>
+          {st.devices.length === 0 && <span className={r.empty}>{t('remote.noDevices')}</span>}
+          {st.devices.map((d) => (
+            <div key={d.id} className={r.listRow}>
+              <div className={r.listMain}>
+                <div>{d.name}</div>
+                <div className={r.listMeta}>{t('remote.lastSeen', relativeTime(d.lastSeenAt, lang))}</div>
+              </div>
+              <Button variant="danger" onClick={() => void revokeDevice(d.id)}>
+                {t('remote.revoke')}
+              </Button>
+            </div>
+          ))}
+        </div>
+      </Row>
+    </>
   );
 }

@@ -1,3 +1,4 @@
+import { HostChip } from '../remote/HostChip';
 import {
   Add16Regular,
   Delete16Regular,
@@ -234,6 +235,7 @@ export function TitleBar() {
         <span className={s.kbd}>Ctrl Shift P</span>
       </button>
       <div className={s.tools}>
+        <HostChip />
         <IconButton
           label={`${t('settings.title')} (Ctrl+,)`}
           onClick={() => useApp.setState({ settingsOpen: true })}

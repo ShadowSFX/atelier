@@ -28,3 +28,14 @@ export function shortPath(path: string, home?: string): string {
   if (parts.length <= 3) return p;
   return ['…', ...parts.slice(-2)].join(sep);
 }
+
+/** "5 minutes ago", "yesterday": how long ago `at` (ms) was, in the window's language. */
+export function relativeTime(at: number, lang: string, now = Date.now()): string {
+  const s = Math.round((at - now) / 1000);
+  const rtf = new Intl.RelativeTimeFormat(lang, { numeric: 'auto' });
+  const abs = Math.abs(s);
+  if (abs < 60) return rtf.format(s, 'second');
+  if (abs < 3600) return rtf.format(Math.round(s / 60), 'minute');
+  if (abs < 86400) return rtf.format(Math.round(s / 3600), 'hour');
+  return rtf.format(Math.round(s / 86400), 'day');
+}

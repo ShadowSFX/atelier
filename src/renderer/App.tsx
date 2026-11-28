@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { ConnectDialog } from './features/remote/ConnectDialog';
+import { ConnectionBar } from './features/remote/ConnectionBar';
 import { cx } from './components/Button';
 import { ContextMenu } from './components/ContextMenu';
 import { DialogHost, Toasts } from './components/Overlays';
@@ -182,6 +184,8 @@ export function App() {
       <SettingsDialog />
       <MoveDialog />
       <ImportDialog />
+      <ConnectDialog />
+      <ConnectionBar />
       <DialogHost />
       <ContextMenu />
       <Toasts />

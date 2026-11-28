@@ -59,10 +59,57 @@ export type ServerMessage =
   | { t: 'event'; channel: string; args: unknown[] }
   | { t: 'pty'; f: PtyFrame };
 
+/** A host this computer connected to, as the window shows it (never its token). */
+export interface SavedHostView {
+  id: string;
+  name: string;
+  address: string;
+  fingerprint: string;
+  /** This device's token is kept: connecting doesn't ask for the password. */
+  remembered: boolean;
+}
+
+/** Where the window's host is: this computer, or another Atelier. */
+export type ConnectionState =
+  | { state: 'local' }
+  | { state: 'connected'; host: SavedHostView; info: HostInfo }
+  | { state: 'reconnecting'; host: SavedHostView; attempt: number }
+  /** The host doesn't take this device any more (revoked, new password): sign in again, or go back. */
+  | { state: 'failed'; host: SavedHostView; reason: 'password' | 'device' };
+
+export interface ConnectRequest {
+  address: string;
+  password?: string;
+  /** The fingerprint the user compared and trusts (first connection, or a mismatch they checked). */
+  trust?: string;
+}
+
+export type ConnectAnswer =
+  | { ok: true }
+  | {
+      ok: false;
+      reason:
+        'address' | 'need-password' | 'password' | 'locked' | 'protocol' | 'disabled' | 'busy' | 'device';
+      retryAfterMs?: number;
+    }
+  | { ok: false; reason: 'fingerprint' | 'mismatch'; fingerprint: string; address: string }
+  | { ok: false; reason: 'unreachable'; message: string };
+
+/** The window's host, as the window needs it (paths, prompts, names). */
+export interface WindowHost {
+  remote: boolean;
+  name: string;
+  hostname: string;
+  platform: string;
+  home: string;
+}
+
 /** Remote access to this computer, as its settings page shows it. */
 export interface RemoteAdminStatus {
   config: { enabled: boolean; bind: string; port: number };
   listening: boolean;
+  /** The port it listens on now (the configured one, or the one picked for 0). */
+  listeningPort: number | null;
   error: string | null;
   hasPassword: boolean;
   fingerprint: string | null;

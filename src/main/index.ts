@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import type { BrowserWindow } from 'electron';
 import { app, dialog, MessageChannelMain, nativeTheme, shell } from 'electron';
 import { QUIT_KILL_WAIT_MS } from '@shared/constants';
+import { HOST_EVENTS, type PtyFrame } from '@shared/ipc';
 import { resolveLang } from '@shared/i18n';
 import { parseSettings, type Settings } from '@shared/settings';
 import { HostCore } from '../host/HostCore';
@@ -18,6 +19,9 @@ import { acquireHostLock, forwardToHost, hostLockPath, type Forwarded } from './
 import { installCopy, installState, launchInstalled } from './install';
 import { openFirewall } from './firewall';
 import { HostRouter } from './HostRouter';
+import { RemoteConnection } from './remote/connection';
+import { SavedHosts, viewOf } from './remote/hosts';
+import { LocalNotices } from './remote/localNotices';
 import { handle, send, setTrustedOrigin } from './ipc';
 import { log } from './log';
 import { Notifier, registerAppId } from './notifier';
@@ -110,6 +114,22 @@ async function main(): Promise<void> {
     () => win,
     () => !settings.get().notifySound,
   );
+  // eslint-disable-next-line prefer-const
+  let router: HostRouter | undefined;
+  /** A local terminal's notification clicked while remote: shown once the window is back on this computer. */
+  let pendingActivation: string | null = null;
+  // eslint-disable-next-line prefer-const
+  let connection: RemoteConnection;
+  const localNotices = new LocalNotices({
+    settings: () => settings.get(),
+    lang: () => resolveLang(settings.get().language, app.getLocale()),
+    workspace: () => host.workspace.get(),
+    show: (req, activate) => void notifier.show(req, activate),
+    activate: (id) => {
+      pendingActivation = id;
+      connection.disconnect();
+    },
+  });
 
   // ───────────── Host (terminals, hub, library) ─────────────
   const host = await HostCore.start({
@@ -126,14 +146,38 @@ async function main(): Promise<void> {
         app.getAppPath(),
       ].filter(Boolean),
     appMemory: () => app.getAppMetrics().reduce((sum, m) => sum + m.memory.workingSetSize * 1024, 0),
-    emit: (channel, ...args) => send(win, channel, ...args),
+    // While the window shows another Atelier, this computer's events only raise its notifications.
+    emit: (channel, ...args) => {
+      if (router?.isLocal() ?? true) send(win, channel, ...args);
+      else localNotices.handle(channel, args);
+    },
     hasView: () => !!win,
     onTerminalGone: (id) => notifier.closeFor(id),
   });
   // End-to-end tests (a throwaway profile) drive the host the way Claude Code's hooks do.
   if (process.env.ATELIER_USER_DATA) (globalThis as Record<string, unknown>).__atelierHost = host;
-  const router = new HostRouter(host);
+  router = new HostRouter(host);
   router.register();
+
+  // ───────────── This window on another Atelier ─────────────
+  /** The window's terminal port while it shows a remote host (its frames travel over the connection). */
+  let remotePort: Electron.MessagePortMain | null = null;
+  const savedHosts = new SavedHosts(userData);
+  connection = new RemoteConnection({
+    hosts: savedHosts,
+    appVersion: app.getVersion(),
+    switched: () => win?.webContents.reload(),
+    stateChanged: (s) => {
+      send(win, 'remote:connection', s);
+      visibility();
+    },
+    event: (channel, args) => {
+      if (win && !win.isDestroyed() && Object.prototype.hasOwnProperty.call(HOST_EVENTS, channel))
+        win.webContents.send(channel, ...args);
+    },
+    pty: (f) => remotePort?.postMessage(f),
+  });
+  router.useConnection(connection);
 
   // ───────────── Remote access to this host ─────────────
   const remote = new RemoteServer({
@@ -146,7 +190,10 @@ async function main(): Promise<void> {
       home: homedir(),
       version: app.getVersion(),
     }),
-    changed: () => send(win, 'remote:changed', remote.status()),
+    changed: () => {
+      send(win, 'remote:changed', remote.status());
+      visibility();
+    },
   });
   // End-to-end and packaged checks (a throwaway profile only) turn it on with a known password.
   const testListen = process.env.ATELIER_USER_DATA ? process.env.ATELIER_REMOTE_LISTEN : undefined;
@@ -184,7 +231,16 @@ async function main(): Promise<void> {
     send(win, 'update:status', updater.status());
     // A reload loses every xterm, not the shells: the renderer attaches to its terminals again.
     const { port1, port2 } = new MessageChannelMain();
-    host.attachPort(port1);
+    remotePort?.close();
+    remotePort = null;
+    const remoteClient = connection.remote();
+    if (remoteClient) {
+      // This computer's terminals keep running unwatched (their screens are kept on the host).
+      host.terminals.removeView('local');
+      remotePort = port1;
+      port1.on('message', (e) => remoteClient.sendPty(e.data as PtyFrame));
+      port1.start();
+    } else host.attachPort(port1);
     win?.webContents.postMessage('pty:port', null, [port2]);
     if (pendingOpen) {
       send(win, 'app:open-project', pendingOpen);
@@ -195,7 +251,13 @@ async function main(): Promise<void> {
     log.error('renderer gone', d.reason);
     if (d.reason !== 'clean-exit') win?.webContents.reload();
   });
-  const visibility = () => host.stats.setActive(!!win && win.isVisible() && !win.isMinimized());
+  // This host's figures are sampled while someone looks: its own window (showing it), or a remote client.
+  function visibility(): void {
+    host.stats.setActive(
+      (!!win && win.isVisible() && !win.isMinimized() && (router?.isLocal() ?? true)) ||
+        remote.status().clients.length > 0,
+    );
+  }
   win.on('show', visibility);
   win.on('hide', visibility);
   win.on('minimize', visibility);
@@ -307,6 +369,37 @@ async function main(): Promise<void> {
   handle('app:closing-ack', () => void (closeAcked = true));
   handle('app:ready-to-quit', (restart) => finishQuit(restart === true));
   handle('update:check', () => updater.check());
+  handle('host:info', () => {
+    const info = connection.hostInfo();
+    if (info)
+      return {
+        remote: true,
+        name: info.name,
+        hostname: info.hostname,
+        platform: info.platform,
+        home: info.home,
+      };
+    return {
+      remote: false,
+      name: hostname(),
+      hostname: hostname(),
+      platform: process.platform,
+      home: homedir(),
+    };
+  });
+  handle('remote:connect', (req) => connection.connect(req));
+  handle('remote:disconnect', () => connection.disconnect());
+  handle('remote:connection', () => connection.state());
+  handle('remote:hosts', () => savedHosts.list().map(viewOf));
+  handle('remote:forget', (id) => {
+    savedHosts.forget(String(id));
+    return savedHosts.list().map(viewOf);
+  });
+  handle('app:take-activation', () => {
+    const id = pendingActivation;
+    pendingActivation = null;
+    return id;
+  });
   handle('remote:status', () => remote.status());
   handle('remote:configure', (patch) =>
     remote.configure({

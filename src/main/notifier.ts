@@ -60,7 +60,8 @@ export class Notifier {
     private readonly silent: () => boolean = () => false,
   ) {}
 
-  show(raw: NotifyRequest): boolean {
+  /** `activate`: what clicking it does instead of showing the terminal in the window. */
+  show(raw: NotifyRequest, activate?: () => void): boolean {
     if (!raw || typeof raw !== 'object') return false;
     const { terminalId, kind, title, body } = raw;
     if (
@@ -96,7 +97,8 @@ export class Notifier {
       if (win.isMinimized()) win.restore();
       win.show();
       win.focus();
-      send(win, 'notify:activate', terminalId);
+      if (activate) activate();
+      else send(win, 'notify:activate', terminalId);
     });
     n.on('close', drop);
     n.on('failed', (_e, error) => {

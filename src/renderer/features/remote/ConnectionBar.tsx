@@ -1,0 +1,28 @@
+import { Button } from '../../components/Button';
+import { useT } from '../../state/app';
+import { disconnectRemote, openConnect, useRemote } from '../../state/remote';
+import s from './Remote.module.css';
+
+/** The link to the other computer dropped, or it no longer takes this one: what is happening, and the way out. */
+export function ConnectionBar() {
+  const t = useT();
+  const conn = useRemote((r) => r.connection);
+  if (conn.state !== 'reconnecting' && conn.state !== 'failed') return null;
+  const text =
+    conn.state === 'reconnecting'
+      ? t('connection.reconnecting', conn.host.name, conn.attempt)
+      : conn.reason === 'password'
+        ? t('connection.failedPassword', conn.host.name)
+        : t('connection.failedDevice', conn.host.name);
+  return (
+    <div className={s.bar} role="status" aria-live="polite">
+      <span className={s.barText}>{text}</span>
+      {conn.state === 'failed' && (
+        <Button variant="primary" onClick={() => openConnect(conn.host.address)}>
+          {t('connection.signIn')}
+        </Button>
+      )}
+      <Button onClick={disconnectRemote}>{t('host.disconnect')}</Button>
+    </div>
+  );
+}

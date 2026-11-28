@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { WindowHost } from '@shared/remote';
 import { resolveLang, translate, type Lang, type StringKey } from '@shared/i18n';
 import type { UpdateStatus } from '@shared/ipc';
 import { DEFAULT_SETTINGS, type Settings, type SettingsPatch } from '@shared/settings';
@@ -40,6 +41,8 @@ export interface Dialog {
 
 interface AppState {
   ready: boolean;
+  /** The host this window shows (this computer, or a remote Atelier: paths and prompts are its own). */
+  host: WindowHost;
   /** Installing Atelier on this computer (Settings → Background). */
   install: { state: 'available' | 'installed' | 'unsupported'; path: string };
   platform: string;
@@ -68,6 +71,7 @@ interface AppState {
 
 export const useApp = create<AppState>(() => ({
   ready: false,
+  host: { remote: false, name: '', hostname: '', platform: 'win32', home: '' },
   install: { state: 'unsupported', path: '' },
   platform: 'win32',
   hostname: '',
@@ -121,16 +125,19 @@ export async function installOnThisComputer(): Promise<void> {
 }
 
 export async function loadApp(): Promise<void> {
-  const [info, settings, profiles] = await Promise.all([
+  const [info, host, settings, profiles] = await Promise.all([
     api.invoke('app:info'),
+    api.invoke('host:info'),
     api.invoke('settings:load'),
     api.invoke('profiles:list'),
   ]);
   useApp.setState({
     install: info.install,
-    platform: info.platform,
-    hostname: info.hostname,
-    home: info.home,
+    host,
+    // Paths, prompts and shells are the host's (another computer when connected to one).
+    platform: host.platform,
+    hostname: host.hostname,
+    home: host.home,
     version: info.version,
     locale: info.locale,
     lang: resolveLang(settings.language, info.locale),

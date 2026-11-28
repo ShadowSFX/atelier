@@ -1,0 +1,200 @@
+/* Remote access: which computer this window works on, connecting to another one. Colors only from tokens.css. */
+
+/* ───────────── Host chip (title bar) ───────────── */
+
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  max-width: 220px;
+  margin-right: 4px;
+  padding: 0 10px 0 9px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--fg-2);
+  font: 400 var(--fs-caption) / 1 var(--font-ui);
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+.chip:hover {
+  background: var(--bg-hover);
+  color: var(--fg-1);
+}
+.chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* On another computer: the name is the point, the chip says so without shouting. */
+.chipRemote {
+  border-color: var(--line-strong);
+  background: var(--accent-subtle);
+  color: var(--fg-1);
+  font-weight: 600;
+}
+.chipRemote:hover {
+  background: var(--accent-subtle);
+  border-color: var(--accent);
+}
+.chipName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fg-3);
+}
+.dotOnline {
+  background: var(--online);
+}
+.dotWarn {
+  background: var(--warn);
+}
+.dotDanger {
+  background: var(--danger);
+}
+
+/* ───────────── Connect dialog ───────────── */
+
+.field {
+  display: grid;
+  gap: 6px;
+  margin-top: 16px;
+}
+.field:first-child {
+  margin-top: 0;
+}
+/* The dialog's own rule spaces a lone input from the text above it; in a field the label is right above. */
+.field > input[class] {
+  margin-top: 0;
+}
+.fieldLabel {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+.fieldHint {
+  color: var(--fg-3);
+  font-size: var(--fs-caption);
+  line-height: 17px;
+}
+.mono {
+  font-family: var(--font-mono);
+}
+.error {
+  margin: 14px 0 0;
+  color: var(--danger);
+  line-height: 19px;
+}
+/* The fingerprint, in groups of four bytes: compared by eye, group by group. */
+.fingerprint {
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
+  gap: 4px 14px;
+  margin: 16px 0 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: var(--bg-base);
+  color: var(--fg-1);
+  font: 500 var(--fs-body) / 20px var(--font-mono);
+  letter-spacing: 0.02em;
+  user-select: text;
+}
+.fingerprintBad {
+  border-color: var(--danger);
+  background: var(--danger-subtle);
+}
+.saved {
+  display: grid;
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.savedTitle {
+  margin-bottom: 4px;
+  color: var(--fg-2);
+  font-size: var(--fs-caption);
+}
+.savedRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--h-row);
+}
+.savedName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.savedAddress {
+  color: var(--fg-3);
+  font: var(--fs-caption) var(--font-mono);
+}
+
+/* ───────────── Connection bar (lost / refused) ───────────── */
+
+.bar {
+  position: fixed;
+  top: calc(var(--h-titlebar) + 8px);
+  left: 50%;
+  z-index: 95;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 48px);
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--line-popup);
+  border-radius: var(--r-xl);
+  background: var(--bg-popup);
+  box-shadow: var(--shadow-palette);
+  transform: translateX(-50%);
+}
+.barText {
+  color: var(--fg-1);
+  line-height: 19px;
+}
+
+/* ───────────── Settings: remote access ───────────── */
+
+.list {
+  display: grid;
+  gap: 2px;
+  min-width: 260px;
+}
+.listRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+}
+.listMain {
+  flex: 1;
+  min-width: 0;
+}
+.listMeta {
+  color: var(--fg-3);
+  font-size: var(--fs-caption);
+}
+.empty {
+  color: var(--fg-3);
+}
+.passwordRow {
+  display: flex;
+  gap: 8px;
+}
+.status {
+  color: var(--fg-2);
+  font-size: var(--fs-caption);
+}
+.statusOn {
+  color: var(--online);
+}
+.statusOff {
+  color: var(--warn);
+}

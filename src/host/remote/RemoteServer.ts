@@ -34,7 +34,8 @@ const Config = z.object({
   enabled: z.boolean().catch(false),
   /** Address to listen on: loopback (with a tunnel such as tailscale serve), every interface, or one of them. */
   bind: z.string().catch('127.0.0.1'),
-  port: z.number().int().min(1).max(65535).catch(DEFAULT_REMOTE_PORT),
+  /** 0: any free port (checks only). */
+  port: z.number().int().min(0).max(65535).catch(DEFAULT_REMOTE_PORT),
 });
 export type RemoteConfig = z.infer<typeof Config>;
 
@@ -112,6 +113,7 @@ export class RemoteServer {
     return {
       config: this.config.get(),
       listening: !!this.server?.listening,
+      listeningPort: this.server?.listening ? this.port() : null,
       error: this.error,
       hasPassword: !!this.auth.get().password,
       fingerprint: this.cert?.fingerprint ?? null,
