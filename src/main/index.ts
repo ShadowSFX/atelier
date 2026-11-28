@@ -243,10 +243,6 @@ async function main(): Promise<void> {
       port1.start();
     } else host.attachPort(port1);
     win?.webContents.postMessage('pty:port', null, [port2]);
-    if (pendingOpen) {
-      send(win, 'app:open-project', pendingOpen);
-      pendingOpen = null;
-    }
   });
   win.webContents.on('render-process-gone', (_e, d) => {
     log.error('renderer gone', d.reason);
@@ -423,6 +419,12 @@ async function main(): Promise<void> {
     const out: (string | null)[] = [];
     for (const p of list) out.push(await uploadFile(client, p).catch(() => null));
     return out;
+  });
+  // The page asks once it listens (an event sent while it boots would be lost).
+  handle('app:take-open', () => {
+    const dir = pendingOpen;
+    pendingOpen = null;
+    return dir;
   });
   handle('app:take-activation', () => {
     const id = pendingActivation;

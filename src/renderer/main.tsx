@@ -10,7 +10,7 @@ import { initNotifications } from './state/notifications';
 import { initRuntimeEvents } from './state/runtime';
 import { loadLibrary, openLibrary } from './state/library';
 import { loadRemote } from './state/remote';
-import { loadWorkspace, selectTerminal, useWorkspace } from './state/workspace';
+import { addProject, loadWorkspace, selectTerminal, useWorkspace } from './state/workspace';
 import { api } from './lib/api';
 import { initTerminalEvents } from './terminal/registry';
 
@@ -30,6 +30,9 @@ async function boot(): Promise<void> {
   // Back from another computer for one of this computer's notifications: show its terminal.
   const activation = await api.invoke('app:take-activation').catch(() => null);
   if (activation) selectTerminal(activation);
+  // The folder Atelier was started with (atelier <dir>, Open with).
+  const startDir = await api.invoke('app:take-open').catch(() => null);
+  if (startDir) void addProject(startDir);
   // Nothing open: start on the library.
   if (useWorkspace.getState().projects.length === 0) openLibrary();
 }

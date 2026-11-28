@@ -13,6 +13,8 @@ files:
   - '!node_modules/node-pty/{src,deps,third_party,scripts,typings}/**'
   - '!node_modules/**/*.{md,map,ts}'
   - '!node_modules/**/{test,tests,__tests__,docs,example,examples}/**'
+  # chrome-devtools-mcp reads its own .md files (issue descriptions) at startup.
+  - node_modules/chrome-devtools-mcp/**
 
 # Native pieces must live outside the asar archive (they are executed or loaded from disk).
 asarUnpack:

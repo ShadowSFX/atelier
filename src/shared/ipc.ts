@@ -318,6 +318,8 @@ export interface ClientInvoke {
    * uploads folder when the window shows another computer. Folders can't be sent (null in their place).
    */
   'files:to-host': (paths: string[]) => (string | null)[];
+  /** The folder Atelier was started with (`atelier <dir>`, Open with), once the window is ready for it. */
+  'app:take-open': () => string | null;
   /** A desktop notification of this computer's terminals was clicked while remote: the terminal to show. */
   'app:take-activation': () => string | null;
 }
@@ -400,6 +402,7 @@ export const CLIENT_INVOKE = {
   'remote:forget': true,
   'app:take-activation': true,
   'files:to-host': true,
+  'app:take-open': true,
 } as const satisfies Record<keyof ClientInvoke, true>;
 
 /** Handler map for a set of channels (sync or async). */

@@ -38,7 +38,8 @@ export function startUpdater(onStatus: (s: UpdateStatus) => void): Updater {
     check: () => onStatus(unsupported),
     apply: () => undefined,
   };
-  if (!app.isPackaged) return none;
+  // Development builds, and throwaway profiles (end-to-end and packaged checks), never update anything.
+  if (!app.isPackaged || process.env.ATELIER_USER_DATA) return none;
 
   if (process.platform === 'win32') {
     const portableExe = process.env.PORTABLE_EXECUTABLE_FILE;
