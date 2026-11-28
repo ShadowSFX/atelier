@@ -24,7 +24,8 @@ function onScreen(b: Bounds): Bounds {
 
 export const TITLE_BAR_HEIGHT = 40;
 
-export function createMainWindow(userData: string, dark: boolean): BrowserWindow {
+/** `visible`: shown once ready (false: started in the background, shown from the tray). */
+export function createMainWindow(userData: string, dark: boolean, visible = true): BrowserWindow {
   const store = new JsonStore<Bounds>(join(userData, 'window.json'), (raw) =>
     Bounds.catch({ width: 1320, height: 820, maximized: false }).parse(raw ?? {}),
   );
@@ -78,6 +79,6 @@ export function createMainWindow(userData: string, dark: boolean): BrowserWindow
   });
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
 
-  win.once('ready-to-show', () => win.show());
+  if (visible) win.once('ready-to-show', () => win.show());
   return win;
 }

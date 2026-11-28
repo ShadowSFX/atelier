@@ -49,6 +49,10 @@ export const SettingsSchema = z.object({
   showClaudeUsage: bool(true),
   sidebarWidth: num(272, 200, 480).transform(Math.round),
   confirmCloseRunning: bool(true),
+  /** Closing the window leaves Atelier in the tray: terminals and Claude sessions keep running. */
+  keepRunningInBackground: bool(false),
+  /** Start Atelier (hidden, in the tray) when the user signs in. Needs keepRunningInBackground. */
+  startAtLogin: bool(false),
   /** Desktop notifications: master switch, then one switch per event. */
   notifications: bool(true),
   /** Play the system's notification sound. */

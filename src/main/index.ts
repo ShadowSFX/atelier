@@ -11,7 +11,10 @@ import { resolveLang } from '@shared/i18n';
 import { parseSettings, type Settings } from '@shared/settings';
 import { HostCore } from '../host/HostCore';
 import { JsonStore } from '../host/store/JsonStore';
+import { applyLoginItem, BACKGROUND_ARG, BackgroundTray } from './background';
 import { ClipboardService } from './clipboard';
+import { acquireHostLock, forwardToHost, hostLockPath, type Forwarded } from './hostLock';
+import { installCopy, installState, launchInstalled } from './install';
 import { HostRouter } from './HostRouter';
 import { handle, send, setTrustedOrigin } from './ipc';
 import { log } from './log';
@@ -57,15 +60,30 @@ async function main(): Promise<void> {
   // From then on the workspace is frozen: shells dying while Atelier quits must not read as Claude sessions ending.
   let quitting = false;
   let pendingOpen = directoryArg(process.argv, process.cwd());
+  const startHidden = process.argv.includes(BACKGROUND_ARG);
 
-  app.on('second-instance', (_e, argv, cwd) => {
+  /** Another start of Atelier (this copy or another one): show the window, open the folder it was given. */
+  const onAnotherStart = ({ argv, cwd }: Forwarded) => {
     const dir = directoryArg(argv, cwd);
+    if (argv.includes(BACKGROUND_ARG) && !dir) return; // the login item, while Atelier already runs
     if (win) {
       if (win.isMinimized()) win.restore();
+      win.show();
       win.focus();
       if (dir) send(win, 'app:open-project', dir);
-    }
-  });
+    } else if (dir) pendingOpen = dir;
+  };
+  app.on('second-instance', (_e, argv, cwd) => onAnotherStart({ argv, cwd }));
+
+  // One host per OS user, whichever copy of Atelier runs it. The copy that just installed Atelier is still quitting
+  // when the installed one starts (--handoff): it waits for the lock.
+  const hostLock = await acquireHostLock(onAnotherStart, process.argv.includes('--handoff') ? 20_000 : 0);
+  if (!hostLock) {
+    await forwardToHost(hostLockPath(), { argv: process.argv, cwd: process.cwd() });
+    log.info('another Atelier host runs for this user: forwarded to it');
+    app.quit();
+    return;
+  }
 
   await app.whenReady();
   const userData = app.getPath('userData');
@@ -116,9 +134,24 @@ async function main(): Promise<void> {
   router.register();
   const updater = startUpdater((s) => send(win, 'update:status', s));
 
-  // ───────────── Window ─────────────
+  // ───────────── Window, tray ─────────────
   const dark = nativeTheme.shouldUseDarkColors;
-  win = createMainWindow(userData, dark);
+  win = createMainWindow(userData, dark, !startHidden);
+  const showWindow = () => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+  };
+  const tray = new BackgroundTray(
+    join(__dirname, '../../resources/icon.png'),
+    () => resolveLang(settings.get().language, app.getLocale()),
+    showWindow,
+    () => requestQuit(),
+  );
+  const inBackground = () => settings.get().keepRunningInBackground || startHidden;
+  if (inBackground()) tray.show();
+  applyLoginItem(settings.get().startAtLogin && settings.get().keepRunningInBackground);
   if (portableExe) setWindowAppDetails(win, portableExe, APP_ID);
   const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
   const pageUrl = devUrl ?? pathToFileURL(join(__dirname, '../renderer/index.html')).href;
@@ -154,15 +187,28 @@ async function main(): Promise<void> {
   });
 
   let closeAcked = false;
-  win.on('close', (e) => {
+  /** Quitting for real: the page may ask about running programs first (and the user may cancel). */
+  const requestQuit = () => {
     if (quitting) return;
     // A crashed page can't answer: quit directly.
-    if (!win || win.webContents.isCrashed()) return;
-    e.preventDefault();
+    if (!win || win.webContents.isCrashed()) return finishQuit(false);
+    if (win.isVisible() || inBackground()) showWindow();
     closeAcked = false;
     send(win, 'app:closing');
     // A page that is still booting or hung never answers: don't keep the window open forever.
     setTimeout(() => !closeAcked && !quitting && finishQuit(false), 3000);
+  };
+  win.on('close', (e) => {
+    if (quitting) return;
+    if (!win || win.webContents.isCrashed()) return;
+    e.preventDefault();
+    // In the background: the window goes, the terminals stay (Quit is in the tray).
+    if (inBackground()) {
+      win.hide();
+      tray.show();
+      return;
+    }
+    requestQuit();
   });
   /** `restart`: the user chose "Restart" on a downloaded update. A plain quit installs it too, silently. */
   const finishQuit = (restart: boolean) => {
@@ -171,6 +217,8 @@ async function main(): Promise<void> {
     settings.flushPending();
     const stopped = host.stop();
     notifier.closeAll();
+    tray.hide();
+    hostLock.release();
     // Windows kills the shells one at a time (PtyManager.ptyQueue): the window goes now, the process once they are
     // gone (or after QUIT_KILL_WAIT_MS).
     win?.hide();
@@ -192,12 +240,22 @@ async function main(): Promise<void> {
     dev: !app.isPackaged,
     dataDir: dataInfo.dir,
     dataFallback: dataInfo.fallback,
+    install: installState(),
   }));
   handle('settings:load', () => settings.get());
   handle('settings:save', (patch) => {
     const next = parseSettings({ ...settings.get(), ...patch });
+    const before = settings.get();
     settings.set(next);
     nativeTheme.themeSource = next.theme;
+    if (next.keepRunningInBackground || startHidden) tray.show();
+    else tray.hide();
+    if (next.language !== before.language) tray.refresh();
+    if (
+      next.startAtLogin !== before.startAtLogin ||
+      next.keepRunningInBackground !== before.keepRunningInBackground
+    )
+      applyLoginItem(next.startAtLogin && next.keepRunningInBackground);
     return next;
   });
   handle('clipboard:read-paste', () => clipboard.read());
@@ -225,6 +283,29 @@ async function main(): Promise<void> {
   handle('app:closing-ack', () => void (closeAcked = true));
   handle('app:ready-to-quit', (restart) => finishQuit(restart === true));
   handle('update:check', () => updater.check());
+  handle('app:install', async () => {
+    if (installState().state !== 'available') return { ok: false, error: 'unsupported' };
+    // Everything on disk first (the host saves the screens as it stops the shells), then copy and hand over.
+    quitting = true;
+    settings.flushPending();
+    await Promise.race([host.stop(), new Promise((r) => setTimeout(r, QUIT_KILL_WAIT_MS))]);
+    try {
+      const exe = installCopy(dataInfo.dir, APP_ID);
+      notifier.closeAll();
+      tray.hide();
+      hostLock.release();
+      launchInstalled(exe);
+      win?.destroy();
+      app.quit();
+      return { ok: false, error: 'restarting' };
+    } catch (err) {
+      log.error('install failed', err);
+      // Nothing was handed over: this copy carries on (its shells start again as the window attaches).
+      app.relaunch();
+      app.exit(0);
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
 
   if (devUrl) await win.loadURL(devUrl);
   else await win.loadFile(join(__dirname, '../renderer/index.html'));

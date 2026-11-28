@@ -3,7 +3,7 @@ import { useEffect, type ReactNode } from 'react';
 import { SCHEMES } from '@shared/schemes';
 import type { Settings } from '@shared/settings';
 import { Button, cx, IconButton } from '../../components/Button';
-import { checkForUpdates, saveSettings, useApp, useT } from '../../state/app';
+import { checkForUpdates, installOnThisComputer, saveSettings, useApp, useT } from '../../state/app';
 import s from './Settings.module.css';
 
 function Row({
@@ -134,6 +134,7 @@ export function SettingsDialog() {
   const profiles = useApp((x) => x.profiles);
   const version = useApp((x) => x.version);
   const update = useApp((x) => x.update);
+  const install = useApp((x) => x.install);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => void saveSettings({ [key]: value });
   const close = () => useApp.setState({ settingsOpen: false });
 
@@ -451,6 +452,37 @@ export function SettingsDialog() {
               onChange={(v) => set('notifyBell', v)}
             />
           </Row>
+
+          <div className={s.section}>{t('settings.background')}</div>
+          <Row label={t('settings.keepRunning')} hint={t('settings.keepRunningHint')}>
+            <Switch
+              label={t('settings.keepRunning')}
+              value={st.keepRunningInBackground}
+              onChange={(v) => set('keepRunningInBackground', v)}
+            />
+          </Row>
+          <Row
+            label={t('settings.startAtLogin')}
+            hint={t('settings.startAtLoginHint')}
+            disabled={!st.keepRunningInBackground}
+          >
+            <Switch
+              label={t('settings.startAtLogin')}
+              value={st.startAtLogin}
+              disabled={!st.keepRunningInBackground}
+              onChange={(v) => set('startAtLogin', v)}
+            />
+          </Row>
+          {install.state === 'available' && (
+            <Row label={t('settings.install')} hint={t('settings.installHint', install.path)}>
+              <Button onClick={() => void installOnThisComputer()}>{t('settings.installButton')}</Button>
+            </Row>
+          )}
+          {install.state === 'installed' && (
+            <Row label={t('settings.install')} hint={t('settings.installed', install.path)}>
+              <span />
+            </Row>
+          )}
         </div>
         <div className={s.foot}>
           <span>Atelier {version}</span>

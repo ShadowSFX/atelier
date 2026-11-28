@@ -8,4 +8,7 @@ export default defineConfig({
   retries: 0,
   reporter: [['list']],
   outputDir: 'test-results',
+  // An action that can't happen (an element covered by an overlay) fails with its reason instead of waiting until
+  // the test times out.
+  use: { actionTimeout: 15_000 },
 });

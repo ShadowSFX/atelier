@@ -277,6 +277,33 @@ export const STRINGS = {
     'Needs messaging between sessions (above)',
   ],
   'settings.notifications': ['Notificaciones', 'Notifications'],
+  'settings.background': ['Segundo plano', 'Background'],
+  'settings.keepRunning': ['Seguir en segundo plano al cerrar', 'Keep running when closed'],
+  'settings.keepRunningHint': [
+    'Cerrar la ventana deja Atelier en la bandeja: las terminales y Claude siguen trabajando.',
+    'Closing the window leaves Atelier in the tray: terminals and Claude keep working.',
+  ],
+  'settings.startAtLogin': ['Iniciar al iniciar sesión', 'Start when I sign in'],
+  'settings.startAtLoginHint': [
+    'Atelier arranca oculto, en la bandeja, cuando inicias sesión en este equipo.',
+    'Atelier starts hidden, in the tray, when you sign in to this computer.',
+  ],
+  'settings.install': ['Instalar en este equipo', 'Install on this computer'],
+  'settings.installHint': [
+    'Copia Atelier a {0} y lo abre desde ahí, con acceso en el menú Inicio. Las terminales se reinician.',
+    'Copies Atelier to {0} and opens it from there, with a Start menu entry. Terminals restart.',
+  ],
+  'settings.installed': ['Instalado en {0}', 'Installed in {0}'],
+  'settings.installButton': ['Instalar', 'Install'],
+  'install.confirmTitle': ['¿Instalar Atelier en este equipo?', 'Install Atelier on this computer?'],
+  'install.confirmBody': [
+    'Atelier se cierra y vuelve a abrirse desde {0}. Tus proyectos y ajustes se copian; las terminales se reinician.',
+    'Atelier closes and opens again from {0}. Your projects and settings are copied; terminals restart.',
+  ],
+  'install.failed': ['No se pudo instalar: {0}', 'Could not install: {0}'],
+  'tray.open': ['Abrir Atelier', 'Open Atelier'],
+  'tray.quit': ['Salir', 'Quit'],
+  'tray.tooltip': ['Atelier: las terminales siguen trabajando', 'Atelier: terminals keep working'],
   'settings.notify': ['Notificaciones de escritorio', 'Desktop notifications'],
   'settings.notifyHint': [
     'Avisos del sistema, aunque Atelier esté en segundo plano. Haz clic en uno para abrir su terminal.',

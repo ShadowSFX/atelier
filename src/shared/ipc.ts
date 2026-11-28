@@ -237,6 +237,8 @@ export interface ClientInvoke {
     dataDir: string;
     /** The portable exe's folder couldn't be written: data went to AppData instead. */
     dataFallback: boolean;
+    /** Installing (copying the portable exe to the user's programs folder): possible, done, or not for this copy. */
+    install: { state: 'available' | 'installed' | 'unsupported'; path: string };
   };
   'settings:load': () => Settings;
   'settings:save': (patch: SettingsPatch) => Settings;
@@ -260,6 +262,8 @@ export interface ClientInvoke {
   'app:ready-to-quit': (restart?: boolean) => void;
   /** Checks for an update now (the answer arrives as 'update:status'). */
   'update:check': () => void;
+  /** Copies Atelier to the user's programs folder and restarts from there (resolves only when it failed). */
+  'app:install': () => { ok: false; error: string };
 }
 
 /**
@@ -316,6 +320,7 @@ export const CLIENT_INVOKE = {
   'app:closing-ack': true,
   'app:ready-to-quit': true,
   'update:check': true,
+  'app:install': true,
 } as const satisfies Record<keyof ClientInvoke, true>;
 
 /** Handler map for a set of channels (sync or async). */

@@ -40,6 +40,8 @@ export interface Dialog {
 
 interface AppState {
   ready: boolean;
+  /** Installing Atelier on this computer (Settings → Background). */
+  install: { state: 'available' | 'installed' | 'unsupported'; path: string };
   platform: string;
   hostname: string;
   home: string;
@@ -66,6 +68,7 @@ interface AppState {
 
 export const useApp = create<AppState>(() => ({
   ready: false,
+  install: { state: 'unsupported', path: '' },
   platform: 'win32',
   hostname: '',
   home: '',
@@ -98,6 +101,25 @@ export function useT(): (key: StringKey, ...args: (string | number)[]) => string
   return (key, ...args) => translate(lang, key, ...args);
 }
 
+/**
+ * Copies Atelier to this computer's programs folder and restarts from there (main quits this copy). The terminals
+ * restart in the installed copy: their screens and Claude sessions come back.
+ */
+export async function installOnThisComputer(): Promise<void> {
+  const { path } = useApp.getState().install;
+  const ok = await confirmDialog({
+    title: t('install.confirmTitle'),
+    body: t('install.confirmBody', path),
+    ok: t('settings.installButton'),
+  });
+  if (!ok) return;
+  const r = await api.invoke('app:install').catch((err: unknown) => ({
+    ok: false as const,
+    error: err instanceof Error ? err.message : String(err),
+  }));
+  if (r.error !== 'restarting') toast(t('install.failed', r.error), 'error');
+}
+
 export async function loadApp(): Promise<void> {
   const [info, settings, profiles] = await Promise.all([
     api.invoke('app:info'),
@@ -105,6 +127,7 @@ export async function loadApp(): Promise<void> {
     api.invoke('profiles:list'),
   ]);
   useApp.setState({
+    install: info.install,
     platform: info.platform,
     hostname: info.hostname,
     home: info.home,
