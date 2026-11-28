@@ -9,8 +9,26 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 /**
  * The + launcher menu, Claude session restore after a crash, and the session picker. A fake `claude` (a .cmd on
  * PATH) prints its arguments and the Code Mode variable; with --resume it exits at once (its session "ends"),
- * otherwise it keeps running like an idle Claude. Hooks are simulated by sending main's `claude:session` event.
+ * otherwise it keeps running like an idle Claude. Hooks are simulated by calling what the hub calls on SessionStart (the host's recordSession).
  */
+/** What the hub does when a terminal's Claude session starts (its SessionStart hook). */
+function hookSession(
+  app: ElectronApplication,
+  id: string,
+  sessionId: string,
+  codeMode: boolean,
+): Promise<unknown> {
+  return app.evaluate(
+    (_e, a) =>
+      (
+        globalThis as unknown as {
+          __atelierHost: { recordSession(id: string, s: { sessionId: string; codeMode: boolean }): void };
+        }
+      ).__atelierHost.recordSession(a.id, { sessionId: a.sessionId, codeMode: a.codeMode }),
+    { id, sessionId, codeMode },
+  );
+}
+
 const root = resolve(__dirname, '../..');
 const base = mkdtempSync(join(tmpdir(), 'atelier-launch-'));
 const userData = join(base, 'profile');
@@ -163,11 +181,7 @@ test('launcher menu, Claude restore after a crash, session picker', async () => 
   expect(await text(page, shell!)).not.toMatch(/FAKE-CLAUDE/);
 
   // Its hook reports the session id (simulated); the workspace keeps it.
-  await app.evaluate(
-    ({ BrowserWindow }, { id, sessionId }) =>
-      BrowserWindow.getAllWindows()[0]!.webContents.send('claude:session', id, { sessionId, codeMode: true }),
-    { id: claude, sessionId: SESSION },
-  );
+  await hookSession(app, claude, SESSION, true);
   await expect
     .poll(() => savedTerminal(claude).claude)
     .toEqual({ sessionId: SESSION, codeMode: true, active: true });
@@ -178,14 +192,7 @@ test('launcher menu, Claude restore after a crash, session picker', async () => 
   await expect.poll(async () => (await ids(page)).length).toBe(3);
   const empty = (await ids(page)).find((x) => x !== shell && x !== claude)!;
   await waitText(page, empty, /FAKE-CLAUDE args=\[[^\]]*\] codemode=\[\]/);
-  await app.evaluate(
-    ({ BrowserWindow }, { id, sessionId }) =>
-      BrowserWindow.getAllWindows()[0]!.webContents.send('claude:session', id, {
-        sessionId,
-        codeMode: false,
-      }),
-    { id: empty, sessionId: EMPTY_SESSION },
-  );
+  await hookSession(app, empty, EMPTY_SESSION, false);
   await expect
     .poll(() => savedTerminal(empty).claude)
     .toEqual({ sessionId: EMPTY_SESSION, codeMode: false, active: true });

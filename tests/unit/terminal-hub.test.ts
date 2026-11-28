@@ -54,6 +54,8 @@ function setup(opts: { snapshot?: string; claudeState?: string | null; now?: () 
     lang: () => 'en',
     defaultProfile: () => '',
     scrollback: () => 1000,
+    onCwd: (id: string, path: string) => void events.push(['terminal:cwd', [id, path]]),
+    onClaudeEnded: (id: string) => void events.push(['claude:ended', [id]]),
     prepareResume: async () => ({ attach: null, fresh: false }),
     ...(opts.now ? { now: opts.now } : {}),
   });

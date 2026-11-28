@@ -35,6 +35,10 @@ export interface TerminalHubDeps {
   lang: () => Lang;
   defaultProfile: () => string;
   scrollback: () => number;
+  /** The shell reported its working directory (OSC 7). */
+  onCwd: (terminalId: string, path: string) => void;
+  /** The shell's prompt came back after a Claude session: it ended. */
+  onClaudeEnded: (terminalId: string) => void;
   /** Before resuming a Claude session (see 'claude:prepare-resume'). */
   prepareResume: (sessionId: string) => Promise<{ attach: string | null; fresh: boolean }>;
   now?: () => number;
@@ -366,7 +370,7 @@ export class TerminalHub {
         // The shell is back after Claude (exit, crash, or `claude` not found): don't resume it on the next start.
         if (hadClaude || t.launched) {
           t.launched = false;
-          this.deps.emit('claude:ended', t.id);
+          this.deps.onClaudeEnded(t.id);
         }
       } else if (kind === 'B') {
         t.promptEnd?.marker.dispose();
@@ -390,7 +394,7 @@ export class TerminalHub {
     term.parser.registerOscHandler(7, (data) => {
       const osc = parseOsc7(data);
       if (osc && isLocalOscHost(osc.host, hostname())) {
-        this.deps.emit('terminal:cwd', t.id, shellPathToNative(osc.path, t.kind, process.platform, t.distro));
+        this.deps.onCwd(t.id, shellPathToNative(osc.path, t.kind, process.platform, t.distro));
       }
       return true;
     });

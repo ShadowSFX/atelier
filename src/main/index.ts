@@ -110,6 +110,8 @@ async function main(): Promise<void> {
     hasView: () => !!win,
     onTerminalGone: (id) => notifier.closeFor(id),
   });
+  // End-to-end tests (a throwaway profile) drive the host the way Claude Code's hooks do.
+  if (process.env.ATELIER_USER_DATA) (globalThis as Record<string, unknown>).__atelierHost = host;
   const router = new HostRouter(host);
   router.register();
   const updater = startUpdater((s) => send(win, 'update:status', s));

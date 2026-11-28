@@ -9,7 +9,7 @@ import type { ClaudeStatus } from '../../src/shared/ipc';
 /**
  * The sidebar row of a terminal: Claude's status on the second line (no process name or path any more), and the
  * title Claude gives the terminal (atelier_set_title), which a name given by hand overrides. Main's events are
- * sent directly, so no real Claude session is needed.
+ * sent directly and the hub's calls made on the host, so no real Claude session is needed.
  */
 const root = resolve(__dirname, '../..');
 const base = mkdtempSync(join(tmpdir(), 'atelier-status-'));
@@ -22,6 +22,17 @@ test.afterAll(() => {
     /* a crashed app may still hold files */
   }
 });
+
+/** What the hub does when a terminal's Claude session calls atelier_set_title (src/host/HostCore.ts). */
+function claudeTitle(app: ElectronApplication, id: string, title: string): Promise<unknown> {
+  return app.evaluate(
+    (_e, a) =>
+      (
+        globalThis as unknown as { __atelierHost: { setTitle(id: string, t: string): string } }
+      ).__atelierHost.setTitle(a.id, a.title),
+    { id, title },
+  );
+}
 
 function emit(app: ElectronApplication, channel: string, ...args: unknown[]): Promise<void> {
   return app.evaluate(
@@ -67,7 +78,7 @@ test('Claude status and title on the sidebar row', async () => {
   await expect(status).toHaveCount(0);
 
   // Claude names the terminal…
-  await emit(app, 'terminal:set-title', id, 'Login form validation');
+  await claudeTitle(app, id, 'Login form validation');
   await expect(row).toContainText('Login form validation');
 
   // …until the user names it by hand.
@@ -76,14 +87,33 @@ test('Claude status and title on the sidebar row', async () => {
   await input.fill('My API');
   await input.press('Enter');
   await expect(row).toContainText('My API');
-  await emit(app, 'terminal:set-title', id, 'Something else');
+  await claudeTitle(app, id, 'Something else');
   await page.waitForTimeout(300);
   await expect(row).toContainText('My API');
 
   // "Let Claude rename" unlocks it.
   await row.click({ button: 'right' });
   await page.getByRole('menuitem', { name: /Dejar que Claude|Let Claude rename/ }).click();
-  await emit(app, 'terminal:set-title', id, 'Something else');
+  // Once the host has it (the window sends it on the next tick), Claude may rename the terminal again.
+  await expect
+    .poll(() =>
+      app.evaluate(
+        (_e, tid) =>
+          (
+            globalThis as unknown as {
+              __atelierHost: {
+                workspace: { get(): { projects: { terminals: { id: string; nameLocked?: boolean }[] }[] } };
+              };
+            }
+          ).__atelierHost.workspace
+            .get()
+            .projects.flatMap((p) => p.terminals)
+            .find((t) => t.id === tid)?.nameLocked ?? false,
+        id,
+      ),
+    )
+    .toBe(false);
+  await claudeTitle(app, id, 'Something else');
   await expect(row).toContainText('Something else');
 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.destroy());

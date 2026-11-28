@@ -17,6 +17,7 @@ import {
 import { MAX_COLUMNS } from '@shared/constants';
 import type { LibraryEntry } from '@shared/library';
 import { isSessionId, launcher, type LauncherId } from '@shared/launchers';
+import { applyWorkspaceOps, diffWorkspace, withViewState, type WorkspaceOp } from '@shared/workspaceSync';
 import { api } from '../lib/api';
 import { disposeTerminal, focusTerminal, startTerminal } from '../terminal/registry';
 import { confirmDialog, t, toast, useApp } from './app';
@@ -64,25 +65,66 @@ function startProject(project: Project): void {
   for (const term of project.terminals) startTerminal(term.id);
 }
 
+// ───────────── Sync with the host ─────────────
+// The host owns the workspace. This window edits its copy right away and sends what changed since the last
+// workspace the host confirmed (`base`); a workspace from the host (another view's change, or what the host found
+// out) replaces the copy, with this window's unconfirmed changes put back on top (shared/workspaceSync).
+
+let base: Workspace = EMPTY_WORKSPACE;
+let baseRev = -1;
+let pushTimer = 0;
+/** This window switched tabs: the host remembers it (sent with the changes, after a new project's own op). */
+let activeChanged = false;
+
+/** Changes reach the host on the next tick (the host decides on them: a name locked by hand, a closed terminal). */
+function schedulePush(): void {
+  if (!pushTimer) pushTimer = window.setTimeout(() => void saveWorkspaceNow(), 0);
+}
+
+function onHostWorkspace(ws: Workspace, rev: number): void {
+  if (rev <= baseRev) return;
+  const local = useWorkspace.getState();
+  const pending = diffWorkspace(base, local);
+  base = ws;
+  baseRev = rev;
+  adopting = true;
+  try {
+    useWorkspace.setState(withViewState(applyWorkspaceOps(ws, pending), local), true);
+  } finally {
+    adopting = false;
+  }
+}
+
+/** A workspace from the host is being put in place (not this window's own change). */
+let adopting = false;
+
+/** Sends this window's changes to the host (now: before quitting, after a move). */
+export async function saveWorkspaceNow(): Promise<void> {
+  clearTimeout(pushTimer);
+  pushTimer = 0;
+  const local = useWorkspace.getState();
+  const ops: WorkspaceOp[] = diffWorkspace(base, local);
+  // The tab this window shows is its own; the host only remembers it as the one to open first.
+  if (activeChanged) ops.push({ op: 'active', projectId: local.activeProjectId });
+  activeChanged = false;
+  if (ops.length) await api.invoke('workspace:apply', ops);
+}
+
 export async function loadWorkspace(): Promise<void> {
-  useWorkspace.setState(await api.invoke('workspace:load'), true);
-  let timer = 0;
-  useWorkspace.subscribe(() => {
-    clearTimeout(timer);
-    timer = window.setTimeout(() => void api.invoke('workspace:save', useWorkspace.getState()), 150);
+  api.on('workspace:changed', onHostWorkspace);
+  const { ws, rev } = await api.invoke('workspace:load');
+  if (rev > baseRev) {
+    base = ws;
+    baseRev = rev;
+    useWorkspace.setState(ws, true);
+  }
+  useWorkspace.subscribe((s, prev) => {
+    if (s.activeProjectId !== prev.activeProjectId && !adopting) activeChanged = true;
+    schedulePush();
   });
   const p = activeProject();
   if (p) startProject(p);
   api.on('app:open-project', (path) => void addProject(path));
-  api.on('terminal:set-title', applyClaudeTitle);
-  api.on('claude:session', recordClaudeSession);
-  api.on('terminal:cwd', setLastCwd);
-  api.on('claude:ended', endClaudeSession);
-}
-
-/** Saves right away (before quitting). */
-export function saveWorkspaceNow(): Promise<void> {
-  return api.invoke('workspace:save', useWorkspace.getState());
 }
 
 export function activateProject(id: string): void {
@@ -375,15 +417,6 @@ export function renameTerminal(id: string, name: string): void {
   if (clean) updateTerminal(id, { name: clean, nameLocked: true });
 }
 
-/** A Claude session started in this terminal (hook SessionStart): it is resumed when the terminal starts again. */
-export function recordClaudeSession(id: string, s: { sessionId: string; codeMode: boolean }): void {
-  const term = findTerminal(id)?.terminal;
-  if (!term || !isSessionId(s.sessionId)) return;
-  const c = term.claude;
-  if (c?.active && c.sessionId === s.sessionId && c.codeMode === s.codeMode) return;
-  updateTerminal(id, { claude: { sessionId: s.sessionId, codeMode: s.codeMode, active: true } });
-}
-
 /** The shell's prompt came back: the Claude session of this terminal ended (it is no longer resumed on start). */
 export function endClaudeSession(id: string): void {
   const term = findTerminal(id)?.terminal;
@@ -400,14 +433,6 @@ export function terminalWithSession(sessionId: string): TerminalSpec | null {
     if (term) return term;
   }
   return null;
-}
-
-/** A title from the terminal's Claude session; a name the user gave by hand wins. */
-export function applyClaudeTitle(id: string, title: string): void {
-  const term = findTerminal(id)?.terminal;
-  const clean = title.trim();
-  if (!term || term.nameLocked || !clean || term.name === clean) return;
-  updateTerminal(id, { name: clean });
 }
 
 export function moveTerminal(id: string, toIndex: number): void {
@@ -498,9 +523,4 @@ export function cycleColumn(delta: number): void {
 export function resizeColumns(index: number, delta: number): void {
   const p = activeProject();
   if (p) setLayout(p.id, (l) => resizeColumnsOp(l, index, delta));
-}
-
-export function setLastCwd(id: string, cwd: string): void {
-  const found = findTerminal(id);
-  if (found && found.terminal.lastCwd !== cwd) updateTerminal(id, { lastCwd: cwd });
 }

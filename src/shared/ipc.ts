@@ -6,6 +6,7 @@ import type { Library, LibraryEntry, LibraryOp, LocalFacts } from './library';
 import type { MovePlan, MoveProgress } from './move';
 import type { ClaudeUsage } from './usage';
 import type { ClaudeSessionRef, Workspace } from './workspace';
+import type { WorkspaceOp } from './workspaceSync';
 
 /**
  * The IPC contract between the renderer and the processes behind it.
@@ -166,9 +167,10 @@ export interface NotifyRequest {
 
 /** Handled by the host the window is attached to (this computer's, or a remote one): its terminals, files, Claude. */
 export interface HostInvoke {
-  'workspace:load': () => Workspace;
-  /** The renderer owns the live workspace; the host validates, persists (debounced) and mirrors it for the hub. */
-  'workspace:save': (ws: Workspace) => void;
+  /** The host's workspace and its revision (every change bumps it and reaches the views as 'workspace:changed'). */
+  'workspace:load': () => { ws: Workspace; rev: number };
+  /** A view's changes since the last workspace it got (see shared/workspaceSync). */
+  'workspace:apply': (ops: WorkspaceOp[]) => { rev: number };
   'profiles:list': () => { profiles: Profile[]; defaultId: string };
   'term:attach': (req: AttachRequest) => AttachResult;
   'pty:kill': (terminalId: string) => void;
@@ -267,7 +269,7 @@ export type Invoke = HostInvoke & ClientInvoke;
 /** Every host channel, checked complete by the compiler: main routes these to the host. */
 export const HOST_INVOKE = {
   'workspace:load': true,
-  'workspace:save': true,
+  'workspace:apply': true,
   'profiles:list': true,
   'term:attach': true,
   'pty:kill': true,
@@ -340,15 +342,9 @@ export interface HostEvents {
   'stats:update': (s: StatsSnapshot) => void;
   'claude:status': (s: ClaudeStatus) => void;
   'terminal:state': (s: TerminalState) => void;
-  /** The shell reported its working directory (OSC 7): the next start opens there. */
-  'terminal:cwd': (terminalId: string, path: string) => void;
-  /** The shell's prompt came back after a Claude session (it ended): don't resume it on the next start. */
-  'claude:ended': (terminalId: string) => void;
   'notify:intent': (n: NotifyIntent) => void;
-  /** The Claude session of a terminal named it (atelier_set_title). Ignored when the user named it by hand. */
-  'terminal:set-title': (terminalId: string, title: string) => void;
-  /** A Claude session started in a terminal: remember it so the terminal resumes it after a restart. */
-  'claude:session': (terminalId: string, session: { sessionId: string; codeMode: boolean }) => void;
+  /** The workspace changed (a view's operations, or what the host found out: a directory, a Claude session). */
+  'workspace:changed': (ws: Workspace, rev: number) => void;
   /** The Claude plan's usage limits changed (a new report, or a window reset). */
   'claude:usage': (u: ClaudeUsage | null) => void;
   'library:changed': (lib: Library) => void;
@@ -377,11 +373,8 @@ export const HOST_EVENTS = {
   'stats:update': true,
   'claude:status': true,
   'terminal:state': true,
-  'terminal:cwd': true,
-  'claude:ended': true,
   'notify:intent': true,
-  'terminal:set-title': true,
-  'claude:session': true,
+  'workspace:changed': true,
   'claude:usage': true,
   'library:changed': true,
   'move:progress': true,

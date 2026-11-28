@@ -5,6 +5,7 @@ import type { Handlers, HostEmit, HostInvoke } from '@shared/ipc';
 import type { Settings } from '@shared/settings';
 import { liveUsage, type ClaudeUsage } from '@shared/usage';
 import { isSessionId, parseWorkspace, type Workspace } from '@shared/workspace';
+import { opsForClaudeEnded, opsForClaudeSession, opsForClaudeTitle, opsForCwd } from '@shared/workspaceSync';
 import { claudeRunner, createResumePreparer, type ResumePlan } from './claude/background';
 import { writeClaudeFiles, type ClaudeFiles } from './claude/integration';
 import { claudeConfigDir, hasConversation, listClaudeSessions } from './claude/sessions';
@@ -22,6 +23,7 @@ import { StatsService } from './stats/StatsService';
 import { JsonStore } from './store/JsonStore';
 import { SnapshotStore } from './store/snapshots';
 import { TerminalHub, type ViewPort } from './terminals/TerminalHub';
+import { WorkspaceService } from './workspace/WorkspaceService';
 
 export interface HostOptions {
   /** Where the host keeps its stores (workspace, snapshots, library, shell scripts, Claude files). */
@@ -50,7 +52,7 @@ export interface HostOptions {
  * (and later remote clients) are views of it: they call `handlers` and receive its events.
  */
 export class HostCore {
-  readonly workspace: JsonStore<Workspace>;
+  readonly workspace: WorkspaceService;
   readonly snapshots: SnapshotStore;
   readonly usage: UsageService;
   readonly profiles: ProfileRegistry;
@@ -74,7 +76,7 @@ export class HostCore {
     libraryHandlers: Handlers<LibraryChannels>,
     parts: {
       profiles: ProfileRegistry;
-      workspace: JsonStore<Workspace>;
+      workspace: WorkspaceService;
       snapshots: SnapshotStore;
       usage: UsageService;
       delivery: Delivery;
@@ -112,7 +114,10 @@ export class HostCore {
 
   static async start(opts: HostOptions): Promise<HostCore> {
     const { userData } = opts;
-    const workspace = new JsonStore<Workspace>(join(userData, 'workspace.json'), parseWorkspace);
+    const workspace = new WorkspaceService(
+      new JsonStore<Workspace>(join(userData, 'workspace.json'), parseWorkspace),
+      opts.emit,
+    );
     const snapshots = new SnapshotStore(join(userData, 'snapshots'));
     const usageStore = new JsonStore<ClaudeUsage | null>(join(userData, 'claude-usage.json'), (raw) =>
       liveUsage(raw, Date.now()),
@@ -155,19 +160,8 @@ export class HostCore {
     const hub = new HubServer({
       delivery,
       readOutput: (terminalId, lines) => terminals.text(terminalId, lines),
-      setTitle: (terminalId, title) => {
-        // The host's copy of the workspace can lag the renderer's by a save; the renderer checks the lock again.
-        const term = workspace
-          .get()
-          .projects.flatMap((p) => p.terminals)
-          .find((t) => t.id === terminalId);
-        if (!term || !opts.hasView()) return 'This terminal is no longer open.';
-        if (term.nameLocked) return 'The user named this terminal by hand, so its title was kept.';
-        opts.emit('terminal:set-title', terminalId, title);
-        return `Title set: "${title}"`;
-      },
-      // The renderer owns the workspace: it records the session so the terminal resumes it after a restart.
-      onSession: (terminalId, session) => !self.frozen && opts.emit('claude:session', terminalId, session),
+      setTitle: (terminalId, title) => self.setTitle(terminalId, title),
+      onSession: (terminalId, session) => self.recordSession(terminalId, session),
       onUsage: (u) => usage.update(u),
     });
     let hubReady = false;
@@ -208,6 +202,8 @@ export class HostCore {
       lang: opts.lang,
       defaultProfile: () => opts.settings().defaultProfile,
       scrollback: () => opts.settings().scrollback,
+      onCwd: (id, path) => workspace.learn((ws) => opsForCwd(ws, id, path)),
+      onClaudeEnded: (id) => workspace.learn((ws) => opsForClaudeEnded(ws, id)),
       prepareResume: (sessionId) => self.prepareResume(sessionId),
     });
     // A (re)started shell has no Claude session yet, whatever ran there before.
@@ -237,6 +233,10 @@ export class HostCore {
       git: () => which('git'),
     });
 
+    workspace.setHooks({
+      rebase: (ws) => lib.mover.rebaseIncoming(ws),
+      changed: (ws) => lib.library.reconcile(ws),
+    });
     self = new HostCore(opts, lib.library, lib.mover, lib.handlers, {
       profiles,
       workspace,
@@ -261,6 +261,23 @@ export class HostCore {
       ]),
     );
     this.library.start();
+  }
+
+  /** A terminal's Claude session named it (atelier_set_title); returns what to tell Claude. */
+  setTitle(terminalId: string, title: string): string {
+    const term = this.workspace
+      .get()
+      .projects.flatMap((p) => p.terminals)
+      .find((t) => t.id === terminalId);
+    if (!term) return 'This terminal is no longer open.';
+    if (term.nameLocked) return 'The user named this terminal by hand, so its title was kept.';
+    this.workspace.learn((ws) => opsForClaudeTitle(ws, terminalId, title));
+    return `Title set: "${title}"`;
+  }
+
+  /** A Claude session started in a terminal (its SessionStart hook): recorded so the terminal resumes it. */
+  recordSession(terminalId: string, session: { sessionId: string; codeMode: boolean }): void {
+    this.workspace.learn((ws) => opsForClaudeSession(ws, terminalId, session));
   }
 
   /** A (re)loaded view's terminal port. */
@@ -298,6 +315,7 @@ export class HostCore {
    */
   stop(): Promise<void> {
     this.frozen = true;
+    this.workspace.freeze();
     this.workspace.flushPending();
     this.usage.flushPending();
     this.usage.stop();
@@ -314,14 +332,8 @@ export class HostCore {
 
   private coreHandlers(): Handlers<Omit<HostInvoke, keyof LibraryChannels>> {
     return {
-      'workspace:load': () => this.workspace.get(),
-      'workspace:save': (ws) => {
-        if (this.frozen) return;
-        // A move the renderer hasn't applied yet: its save still has the old paths.
-        const next = this.mover.rebaseIncoming(parseWorkspace(ws));
-        this.workspace.set(next);
-        this.library.reconcile(next);
-      },
+      'workspace:load': () => this.workspace.load(),
+      'workspace:apply': (ops) => this.workspace.apply(ops),
       'profiles:list': async () => ({
         profiles: await this.profiles.list(),
         defaultId: await this.profiles.defaultId(this.opts.settings().defaultProfile),
