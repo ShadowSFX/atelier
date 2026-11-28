@@ -229,7 +229,8 @@ test('launcher menu, Claude restore after a crash, session picker', async () => 
   expect(stoppedIds()).toEqual(['a0a0a0a0']);
 
   // The real hook script, fed Claude's SessionStart input from inside a terminal (its env carries the hub token):
-  // the session id and Code Mode (from the hook's environment) reach the workspace through the hub.
+  // the session id and Code Mode (from the hook's environment) reach the workspace through the hub. Not `active`:
+  // the hook exits at once and the shell's prompt coming back ends the session, before or after the hub's message.
   const NEW_SESSION = '0b7e2c1d-2222-4333-8444-555566667777';
   const electronExe = await app.evaluate(() => process.execPath);
   const hookScript = join(root, 'out', 'main', 'agent-hook.js');
@@ -247,7 +248,7 @@ test('launcher menu, Claude restore after a crash, session picker', async () => 
   await page.keyboard.press('Enter');
   await expect
     .poll(() => savedTerminal(shell!).claude, { timeout: 15_000 })
-    .toEqual({ sessionId: NEW_SESSION, codeMode: true, active: true });
+    .toMatchObject({ sessionId: NEW_SESSION, codeMode: true });
 
   // The real statusLine script, fed Claude's rate_limits: the weekly usage shows centered in the status bar.
   const statusScript = join(root, 'out', 'main', 'agent-status.js');
