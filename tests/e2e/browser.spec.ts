@@ -165,6 +165,25 @@ test("a terminal's own browser: shown and used in its pane, the one its Claude s
   await expect(page.getByRole('textbox', { name: /Dirección o búsqueda|Address or search/ })).toHaveCount(0);
   expect((await pages(endpoint)).length).toBe(2);
 
+  // ── After a crash, the new host finds the terminal's browser still running on its profile (a new one would hand
+  // over to it and exit): it adopts it, same address and tabs, instead of failing on the locked profile.
+  const adopted = await app.evaluate(async (_e, tid) => {
+    const b = (
+      globalThis as unknown as {
+        __atelierHost: {
+          browser: {
+            deps: unknown;
+            constructor: new (d: unknown) => { endpoint(id: string): Promise<string> };
+          };
+        };
+      }
+    ).__atelierHost.browser;
+    const afterCrash = new b.constructor(b.deps);
+    return afterCrash.endpoint(tid);
+  }, id!);
+  expect(adopted).toBe(endpoint);
+  expect((await pages(adopted)).map((p) => p.url)).toContain(`http://localhost:${port}/`);
+
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.destroy());
   await app.close().catch(() => undefined);
 });

@@ -365,6 +365,16 @@ export const STRINGS = {
   ],
   'connection.failedPassword': ['La contraseña de {0} cambió.', "{0}'s password changed."],
   'connection.signIn': ['Iniciar sesión de nuevo', 'Sign in again'],
+  'connection.kicked': ['{0} desconectó a este equipo.', '{0} disconnected this computer.'],
+  'connection.again': ['Conectar de nuevo', 'Connect again'],
+  'settings.browserHeadless': [
+    'Navegador de las terminales sin ventana',
+    "Terminals' browsers without a window",
+  ],
+  'settings.browserHeadlessHint': [
+    'Se ven en el panel de cada terminal. Apágalo para ver también sus ventanas en el equipo donde corren.',
+    "They show in each terminal's panel. Turn it off to also see their windows on the computer they run on.",
+  ],
   'remote.section': ['Acceso remoto a este equipo', 'Remote access to this computer'],
   'remote.enable': ['Permitir conexiones de otros Atelier', 'Allow other Ateliers to connect'],
   'remote.enableHint': [

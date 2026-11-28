@@ -64,7 +64,9 @@ const chip = (page: Page) =>
 const connection = (page: Page) =>
   page
     .evaluate(() => window.atelier.invoke('remote:connection') as Promise<{ state: string }>)
-    .then((c) => c.state);
+    .then((c) => c.state)
+    // Connecting reloads the window: asked again once it is back.
+    .catch(() => 'reloading');
 
 test('connect to another Atelier, work on its terminals, come back to this one', async () => {
   test.setTimeout(240_000);
@@ -156,13 +158,19 @@ test('connect to another Atelier, work on its terminals, come back to this one',
   await expect(B.page.getByRole('tab', { name: 'host-proj' })).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => connection(B.page)).toBe('connected');
 
-  // ── A disconnects it: B reconnects on its own. A removes its access: B says so.
+  // ── A disconnects it: B stays out until it connects again. A removes its access: B says so.
   const status = (await A.page.evaluate(() => window.atelier.invoke('remote:status'))) as {
     clients: { id: string }[];
     devices: { id: string }[];
   };
   expect(status.clients).toHaveLength(1);
   await A.page.evaluate((id) => window.atelier.invoke('remote:kick', id), status.clients[0]!.id);
+  // Disconnected on purpose: it stays out until the user connects again (no password: the device token).
+  const kicked = B.page
+    .getByRole('status')
+    .filter({ hasText: /desconectó a este equipo|disconnected this computer/ });
+  await expect(kicked).toBeVisible({ timeout: 30_000 });
+  await kicked.getByRole('button', { name: /Conectar de nuevo|Connect again/ }).click();
   await expect.poll(() => connection(B.page), { timeout: 30_000 }).toBe('connected');
   await expect(B.page.getByRole('tab', { name: 'host-proj' })).toBeVisible({ timeout: 30_000 });
   await A.page.evaluate((id) => window.atelier.invoke('remote:revoke', id), status.devices[0]!.id);

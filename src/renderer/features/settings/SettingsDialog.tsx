@@ -483,6 +483,13 @@ export function SettingsDialog() {
               onChange={(v) => set('startAtLogin', v)}
             />
           </Row>
+          <Row label={t('settings.browserHeadless')} hint={t('settings.browserHeadlessHint')}>
+            <Switch
+              label={t('settings.browserHeadless')}
+              value={st.browserHeadless}
+              onChange={(v) => set('browserHeadless', v)}
+            />
+          </Row>
           {install.state === 'available' && (
             <Row label={t('settings.install')} hint={t('settings.installHint', install.path)}>
               <Button onClick={() => void installOnThisComputer()}>{t('settings.installButton')}</Button>

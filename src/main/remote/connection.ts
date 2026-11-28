@@ -122,6 +122,8 @@ export class RemoteConnection {
         reason: code === 4001 ? 'password' : 'device',
       });
     }
+    // The host disconnected this computer on purpose: it stays out until the user connects again (the token stays).
+    if (code === 4004) return this.set({ state: 'failed', host: viewOf(saved), reason: 'kicked' });
     log.info('remote host connection lost', code);
     this.scheduleRetry(saved);
   }

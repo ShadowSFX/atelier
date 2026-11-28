@@ -13,10 +13,14 @@ const LIST_MAX = 2000;
 const UPLOAD_MAX_BYTES = 512 * 1024 * 1024;
 const UPLOAD_MAX_OPEN = 16;
 const CHUNK_MAX_BYTES = 1024 * 1024;
+/** An upload with no chunk for this long is dropped (the window that sent it went away). */
+const UPLOAD_IDLE_MS = 60_000;
 /** Windows' own folders at a drive's root: not where projects live. */
 const SYSTEM = /^(\$recycle\.bin|system volume information|\$windows\.~(bt|ws)|recovery|config\.msi)$/i;
 
 interface Upload {
+  /** Aborts the upload when no chunk came for a while (the window that sent it went away). */
+  idle: NodeJS.Timeout;
   file: FileHandle;
   path: string;
   size: number;
@@ -119,7 +123,7 @@ export class FsService {
     await mkdir(folder, { recursive: true });
     const path = join(folder, safe);
     const id = randomBytes(8).toString('hex');
-    this.uploads.set(id, { file: await open(path, 'w'), path, size, written: 0 });
+    this.uploads.set(id, { file: await open(path, 'w'), path, size, written: 0, idle: this.idleTimer(id) });
     return { id, path };
   }
 
@@ -133,12 +137,15 @@ export class FsService {
     }
     await u.file.write(data);
     u.written += data.length;
+    clearTimeout(u.idle);
+    u.idle = this.idleTimer(id);
   }
 
   async uploadEnd(id: string): Promise<string> {
     const u = this.uploads.get(id);
     if (!u) throw new Error('no such upload');
     this.uploads.delete(id);
+    clearTimeout(u.idle);
     await u.file.close();
     if (u.written !== u.size) {
       await rm(dirname(u.path), { recursive: true, force: true });
@@ -151,8 +158,15 @@ export class FsService {
     const u = this.uploads.get(id);
     if (!u) return;
     this.uploads.delete(id);
+    clearTimeout(u.idle);
     await u.file.close().catch(() => undefined);
     await rm(dirname(u.path), { recursive: true, force: true }).catch(() => undefined);
+  }
+
+  private idleTimer(id: string): NodeJS.Timeout {
+    const t = setTimeout(() => void this.abort(id), UPLOAD_IDLE_MS);
+    t.unref?.();
+    return t;
   }
 
   /** Uploads are kept as long as pasted images (they may still be referenced in a prompt). */

@@ -75,7 +75,7 @@ export type ConnectionState =
   | { state: 'connected'; host: SavedHostView; info: HostInfo }
   | { state: 'reconnecting'; host: SavedHostView; attempt: number }
   /** The host doesn't take this device any more (revoked, new password): sign in again, or go back. */
-  | { state: 'failed'; host: SavedHostView; reason: 'password' | 'device' };
+  | { state: 'failed'; host: SavedHostView; reason: 'password' | 'device' | 'kicked' };
 
 export interface ConnectRequest {
   address: string;

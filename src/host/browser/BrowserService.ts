@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import type { BrowserCommand, BrowserInput, BrowserOpen, BrowserState, BrowserTab } from '@shared/browser';
@@ -20,7 +20,8 @@ interface Viewer {
 interface Instance {
   terminalId: string;
   port: number;
-  proc: ChildProcess;
+  /** null: a browser left running by a previous Atelier (adopted through its profile), closed over CDP. */
+  proc: ChildProcess | null;
   cdp: Cdp;
   tabs: Map<string, BrowserTab>;
   active: string | null;
@@ -82,6 +83,22 @@ export function findBrowser(): string | null {
   return null;
 }
 
+/** Where Atelier keeps a terminal browser's debugging port, in its profile. */
+const PORT_FILE = 'atelier-port';
+
+/** The port kept in a profile (Atelier's file, else Chrome's DevToolsActivePort); null when there is none. */
+function savedPort(profile: string): number | null {
+  for (const name of [PORT_FILE, 'DevToolsActivePort']) {
+    try {
+      const n = Number(readFileSync(join(profile, name), 'utf8').split(/\r?\n/)[0]);
+      if (Number.isInteger(n) && n > 0 && n < 65536) return n;
+    } catch {
+      /* not there */
+    }
+  }
+  return null;
+}
+
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const s = createServer();
@@ -130,9 +147,17 @@ export class BrowserService {
   private async start(terminalId: string): Promise<Instance> {
     const exe = findBrowser();
     if (!exe) throw new Error('no-browser');
-    const port = this.ports.get(terminalId) ?? (await freePort());
-    this.ports.set(terminalId, port);
     const profile = join(this.deps.dir, terminalId.replace(/[^\w-]/g, '_'));
+    // The port is kept in the profile: after a crash, the next host starts on the same one (finding the browser that
+    // still runs there). Chrome only writes DevToolsActivePort for port 0.
+    const port = this.ports.get(terminalId) ?? savedPort(profile) ?? (await freePort());
+    this.ports.set(terminalId, port);
+    try {
+      mkdirSync(profile, { recursive: true });
+      writeFileSync(join(profile, PORT_FILE), String(port));
+    } catch {
+      /* the profile folder can't be written: Chrome will say so */
+    }
     const args = [
       `--remote-debugging-port=${port}`,
       '--remote-debugging-address=127.0.0.1',
@@ -144,12 +169,25 @@ export class BrowserService {
       ...(this.deps.headless() ? ['--headless=new'] : []),
       'about:blank',
     ];
-    const proc = spawn(exe, args, { stdio: 'ignore', windowsHide: true });
-    const wsUrl = await this.debuggerUrl(port, proc);
+    let proc: ChildProcess | null = spawn(exe, args, { stdio: 'ignore', windowsHide: true });
+    let wsUrl: string;
+    try {
+      wsUrl = await this.debuggerUrl(port, proc);
+    } catch (err) {
+      // A browser left running on this profile by an Atelier that crashed: the new one handed over to it and
+      // exited. It wrote its port in the profile: adopt it.
+      const adopted = await this.adopt(profile);
+      if (!adopted) {
+        this.ports.delete(terminalId); // the port may be taken: another one next time
+        throw err;
+      }
+      proc = null;
+      wsUrl = adopted;
+    }
     const cdp = await Cdp.connect(wsUrl);
     const inst: Instance = {
       terminalId,
-      port,
+      port: Number(new URL(wsUrl).port) || port,
       proc,
       cdp,
       tabs: new Map(),
@@ -161,7 +199,7 @@ export class BrowserService {
       refresh: null,
     };
     this.instances.set(terminalId, inst);
-    proc.once('exit', () => this.gone(inst));
+    proc?.once('exit', () => this.gone(inst));
     cdp.on('closed', () => this.gone(inst));
     cdp.on('event', (method, params, sessionId) => this.onEvent(inst, method, params, sessionId));
     await cdp.send('Target.setDiscoverTargets', { discover: true });
@@ -174,6 +212,20 @@ export class BrowserService {
     if (first) await this.show(inst, first);
     log.info(`browser for ${terminalId} on port ${port}`);
     return inst;
+  }
+
+  /** The DevTools address of a browser already running on this profile (the port Atelier kept there). */
+  private async adopt(profile: string): Promise<string | null> {
+    const port = savedPort(profile);
+    if (!port) return null;
+    try {
+      const v = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as {
+        webSocketDebuggerUrl?: string;
+      };
+      return v.webSocketDebuggerUrl ?? null;
+    } catch {
+      return null;
+    }
   }
 
   private async debuggerUrl(port: number, proc: ChildProcess): Promise<string> {
@@ -504,8 +556,10 @@ export class BrowserService {
     if (!inst) return;
     this.instances.delete(terminalId);
     this.watch(inst, false);
+    // An adopted browser has no process of ours: it is asked to close.
+    if (inst.proc) inst.proc.kill();
+    else void inst.cdp.send('Browser.close').catch(() => undefined);
     inst.cdp.close();
-    inst.proc.kill();
   }
 
   /** The terminal is gone for good: its browser profile too. */
