@@ -45,6 +45,39 @@ limitado a su proyecto:
 No se modifica nada global: Atelier pasa su configuración a cada sesión (`--settings`, `--mcp-config`), y un `claude`
 abierto fuera de Atelier sigue igual. La lista lateral muestra el estado de cada sesión.
 
+### Trabajar desde otro equipo
+
+- **Acceso remoto a este equipo** (Ajustes → Acceso remoto a este equipo): pones una contraseña (mínimo 10
+  caracteres) y lo activas. Quien se conecte con ella usa este equipo como si estuviera aquí: sus proyectos, sus
+  terminales, sus archivos, su Claude. Todo corre en este equipo.
+- **Conectarse**: el chip de la barra de título (arriba a la derecha) dice en qué equipo trabajas. Su menú →
+  *Conectar a otro Atelier…*: la dirección, la huella del certificado para comparar con la que muestra el otro equipo
+  la primera vez, y la contraseña una sola vez (el dispositivo queda recordado). *Volver a este equipo* devuelve todo
+  como estaba; tus terminales locales siguieron corriendo y avisando.
+- **Desde cualquier red**: lo recomendado es [Tailscale](https://tailscale.com). En el equipo con Atelier deja
+  "Escuchar en: Solo este equipo" y publícalo en tu red con `tailscale serve --tcp=47600 tcp://localhost:47600`;
+  desde el otro equipo conéctate a su nombre en la red (`servidor.tu-red.ts.net`). En una red local también puedes
+  escuchar en todas las redes y abrir el puerto en el firewall desde Ajustes.
+- **Archivos del otro equipo**: elegir una carpeta (agregar un proyecto, escanear, mover) muestra las carpetas de ese
+  equipo, con filtro y "Nueva carpeta". Los archivos que sueltas o pegas en una terminal se copian allá primero.
+- **Seguridad**: TLS con la huella fijada la primera vez (si cambia, Atelier avisa antes de mandar nada), contraseña
+  guardada como scrypt, dispositivos que puedes desconectar o quitar, intentos fallidos limitados. Cambiar la
+  contraseña olvida todos los dispositivos.
+
+### Navegador de cada terminal
+
+El globo en la cabecera de una terminal abre **su propio navegador** (Chrome, Edge o Chromium, en el equipo donde
+corre la terminal): pestañas, dirección, y la página en vivo, que puedes usar con mouse y teclado. El Claude de esa
+terminal usa ese mismo navegador (herramientas `atelier-browser`, chrome-devtools-mcp), así que ves lo que hace;
+`localhost` es el del equipo donde corre. Cada terminal tiene el suyo, separado de los demás.
+
+### Segundo plano e instalación
+
+- **Seguir en segundo plano al cerrar**: cerrar la ventana deja Atelier en la bandeja; terminales y Claude siguen
+  trabajando. **Iniciar al iniciar sesión** lo arranca oculto.
+- **Instalar en este equipo** copia el Atelier.exe portable a `%LOCALAPPDATA%\Programs\Atelier` (con sus datos y
+  un acceso en el menú Inicio). Sigue siendo el mismo exe que se actualiza solo.
+
 ### Atajos
 
 | | |
@@ -73,6 +106,20 @@ of a saved PNG; resource usage in the status bar and per terminal; full restore 
 Claude Code sessions started in an Atelier terminal get `atelier_peers`, `atelier_send`, `atelier_inbox` and
 `atelier_read_output`, which only reach the sessions of the same project; Claude Code's machine-wide messaging tools
 are turned off inside Atelier. Nothing global is changed: the configuration is passed per session.
+
+### Working from another computer
+
+- **Remote access to this computer** (Settings): set a password (10+ characters) and turn it on. Whoever signs in
+  with it uses this computer as if they were here: its projects, terminals, files and Claude. Everything runs here.
+- **Connecting**: the chip in the title bar says which computer you work on. Its menu → *Connect to another
+  Atelier…*: the address, the certificate fingerprint to compare the first time, and the password once (the device is
+  remembered). *Back to this computer* restores everything as it was; your local terminals kept running and notifying.
+- **From any network**: use Tailscale. On the Atelier computer keep "Listen on: This computer only" and publish it with
+  `tailscale serve --tcp=47600 tcp://localhost:47600`; connect from the other computer to its tailnet name.
+- **Each terminal's browser**: the globe in a terminal's header opens its own browser on the computer it runs on, shown
+  live; that terminal's Claude drives the same browser (`atelier-browser` tools).
+- **Background and install**: keep running in the tray when closed, start at sign-in, and install the portable exe to
+  `%LOCALAPPDATA%\Programs\Atelier`.
 
 ## Build
 

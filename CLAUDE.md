@@ -4,6 +4,11 @@ Electron + TypeScript + React + xterm.js 6 + node-pty. Projects (directories) ar
 project's terminals are listed in the left sidebar and shown in up to 3 columns. Claude Code sessions started in an
 Atelier terminal talk only to the sessions of their own project (the "hub").
 
+Atelier is a **host** (`src/host`: terminals, workspace, Claude hub, library, files, each terminal's browser) and
+**views** of it: this computer's window, and windows of other computers connected through remote access (ADR
+`docs/adr/0001-host-client.md`). The host keeps running in the tray when the window closes (if the user chose so),
+and a window can show another computer's host and come back to its own.
+
 ## Commands
 - Dev: `npm run dev` (electron-vite, renderer HMR).
 - Checks: `npm run typecheck`, `npm run lint`, `npm test` (Vitest, `tests/unit`).
@@ -11,6 +16,10 @@ Atelier terminal talk only to the sessions of their own project (the "hub").
   built app with a throwaway profile via `ATELIER_USER_DATA`; `window.__atelier` exposes terminal text because WebGL
   draws on a canvas). `ATELIER_E2E_CLAUDE=1 npm run e2e` also runs two real Claude Code sessions through the hub
   (uses the API). Note: the app asks before closing terminals that run programs; tests destroy the window instead.
+- Packaged check: `npm run dist:win`, then `ATELIER_PACKAGED_EXE=release/win-unpacked/Atelier.exe npx playwright test
+  tests/e2e/packaged.spec.ts` (drives the packaged app from outside: its fuses refuse a main-process debugger).
+- E2E inherit the environment: run them without `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` (launch.spec checks it) and,
+  inside an Atelier terminal, without `ATELIER_HUB`/`ATELIER_TOKEN` in manual probes (they would reach the real one).
 - Packages: `npm run dist` / `dist:win` / `dist:linux` — the owner's call, not Claude's. Release: push tag `vX.Y.Z`
   (`.github/workflows/release.yml` publishes `Atelier.exe` + `Atelier.exe.sha256` + AppImage + deb + latest-linux.yml).
 - Windows ships as ONE portable `Atelier.exe` (no installer). Its stub unpacks the app to %TEMP% on every launch
@@ -24,19 +33,34 @@ Atelier terminal talk only to the sessions of their own project (the "hub").
 - `src/shared` — pure logic, tested: IPC contract (`ipc.ts`, the only one), workspace model + ≤3-column layout
   (`workspace.ts`), settings (zod, tolerant), schemes, colors, path conversion/quoting/OSC 7 (`shell.ts`), hub
   protocol, i18n (`i18n.ts`: add es and en in one entry; a test checks both and their placeholders).
-- `src/main` — services composed by hand in `index.ts`: `pty/PtyManager` (batching + flow control), `pty/profiles`,
-  `shell/integration` + `shell/scripts/*` (powerline prompt + OSC 133/7/633 + `claude` wrapper per shell),
-  `hub/` (HubServer + Delivery), `claude/integration` (per-session `--settings`/`--mcp-config` files), `stats/`,
-  `store/` (atomic JSON + snapshots), `clipboard.ts`, `updater.ts`, `window.ts`, `library/` (project library:
-  `LibraryService` owns `library.json`, local analysis + Claude descriptions via `claude -p`; `move.ts` moves folders).
+- `src/host` — the host core, Node only (ESLint forbids Electron there), composed in `HostCore.ts`:
+  `pty/PtyManager` (batching; pauses on its readers' load), `terminals/` (`TerminalHub`: one headless xterm
+  `Screen` per terminal, views attach with a sequence number, OSC 133/7 effects, Claude resume, notify intents,
+  snapshots; several views, size set by the one that types), `workspace/WorkspaceService` (the workspace, changed by
+  operations), `hub/` (HubServer + Delivery), `claude/`, `library/` (`LibraryHost`: library + moves), `fs/`
+  (folders of the host, uploads), `browser/` (one Chromium per terminal over CDP), `remote/` (TLS server, password
+  + device tokens), `shell/`, `stats/`, `store/`.
+- `src/main` — the Electron shell, composed in `index.ts`: window, tray + login item (`background.ts`), host lock
+  (`hostLock.ts`), install, notifier, clipboard, updater, `HostRouter` (host channels → this host or the remote one),
+  `remote/` (client: connection, saved hosts, local notices while remote, uploads).
 - `src/agent` — run by Claude Code with `ELECTRON_RUN_AS_NODE=1` (Atelier's exe acts as node): `mcp.ts` (atelier_*
-  tools), `hook.ts` (session state).
+  tools), `hook.ts` (session state), `browser.ts` (atelier-browser: chrome-devtools-mcp on the terminal's browser).
 - `src/preload` — typed `window.atelier` API; the PTY MessagePort is handed to the page with window.postMessage.
 - `src/renderer` — Zustand stores (`state/app`, `state/workspace`, `state/runtime`); components never call IPC
   directly, store actions do. `terminal/TerminalController` (port of RDMan's bridge.js, one per terminal) and
   `terminal/registry` (lifecycle, WebGL budget, snapshots).
 
 ## Rules that matter
+- **The host owns the state; views show it.** Workspace changes go as operations (`shared/workspaceSync`), what the
+  host learns (cwd, Claude sessions, titles) it applies itself. Side effects of terminal output happen once, in the
+  host. The IPC contract is split: `HostInvoke`/`HostEvents` (routed to the window's host, reachable remotely) and
+  `ClientInvoke`/`ClientEvents` (this computer's main only: window, dialogs, clipboard, updates, `remote:*` admin).
+  Compiler-checked lists (`HOST_INVOKE`, `CLIENT_INVOKE`…); a channel goes in exactly one.
+- Terminals are attached (`term:attach`): reloading the window or switching host never kills shells. Every way out
+  of the process stops the shells one at a time (`will-quit`).
+- Remote access: off by default, loopback by default; remote views may call `HostInvoke` only; admin is local only.
+  Never trust a loopback address as local (tunnels). Throwaway profiles (`ATELIER_USER_DATA`) never update, never
+  register login items, and expose `globalThis.__atelierHost` for tests.
 - **Terminals are opened once and never re-mounted.** Their host element moves between a pane body and the
   off-screen parking area (`registry.attachTerminal/releaseTerminal`); showing one refits, clears the glyph atlas and
   repaints (`repaintSoon`). This is what prevents stale text. WebGL is kept only for visible + 3 recent terminals.
