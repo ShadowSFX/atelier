@@ -11,6 +11,7 @@ import { toWslPath } from '@shared/shell';
  *   asks Claude to name its terminal (atelier_set_title);
  * - permissions.deny removes Claude Code's built-in cross-session tools, which see every project on the machine;
  * - the `atelier` MCP server offers project-scoped peers / send / inbox / read_output, and set_title;
+ * - the `atelier-browser` MCP server is chrome-devtools-mcp on the terminal's own browser (shown in its panel);
  * - statusLine reports the plan's usage limits (status bar) and chains the user's own statusLine.
  */
 export interface ClaudeFiles {
@@ -28,6 +29,8 @@ export interface AgentPaths {
   mcpScript: string;
   /** statusLine command: reports the plan's usage limits and runs the user's own statusLine. */
   statusScript: string;
+  /** MCP wrapper of chrome-devtools-mcp for the terminal's own browser (left out inside WSL: it can't reach it). */
+  browserScript?: string;
 }
 
 /**
@@ -90,8 +93,15 @@ function settingsJson(hookCommand: string, statusLineCommand: string): string {
   );
 }
 
-function mcpJson(command: string, args: string[], env: Record<string, string>): string {
-  return JSON.stringify({ mcpServers: { atelier: { type: 'stdio', command, args, env } } }, null, 2);
+function mcpJson(
+  command: string,
+  args: string[],
+  env: Record<string, string>,
+  browserScript?: string,
+): string {
+  const servers: Record<string, unknown> = { atelier: { type: 'stdio', command, args, env } };
+  if (browserScript) servers['atelier-browser'] = { type: 'stdio', command, args: [browserScript], env };
+  return JSON.stringify({ mcpServers: servers }, null, 2);
 }
 
 function writeIfChanged(path: string, content: string): void {
@@ -116,7 +126,7 @@ export function writeClaudeFiles(dir: string, a: AgentPaths): ClaudeFiles {
   const node = `ELECTRON_RUN_AS_NODE=1 ${sq(posix(a.exec))}`;
   const hook = `${node} ${sq(posix(a.hookScript))}`;
   writeIfChanged(files.settings, settingsJson(hook, statusCommand(`${node} ${sq(posix(a.statusScript))}`)));
-  writeIfChanged(files.mcp, mcpJson(a.exec, [a.mcpScript], { ELECTRON_RUN_AS_NODE: '1' }));
+  writeIfChanged(files.mcp, mcpJson(a.exec, [a.mcpScript], { ELECTRON_RUN_AS_NODE: '1' }, a.browserScript));
 
   if (process.platform === 'win32') {
     // Inside WSL, claude is a Linux program: it starts Atelier.exe through WSL interop. Variables reach the

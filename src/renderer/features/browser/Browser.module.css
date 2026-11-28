@@ -1,0 +1,101 @@
+/* A terminal's browser panel, beside it in the pane. Colors only from tokens.css. */
+
+.panel {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  border-left: 1px solid var(--line);
+  background: var(--bg-content);
+}
+.tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 32px;
+  padding: 0 6px;
+  overflow-x: auto;
+  background: var(--bg-base);
+  scrollbar-width: none;
+}
+.tab {
+  display: flex;
+  flex: 0 1 180px;
+  align-items: center;
+  gap: 6px;
+  min-width: 70px;
+  height: 27px;
+  padding: 0 4px 0 10px;
+  border-radius: var(--r-md) var(--r-md) 0 0;
+  color: var(--fg-2);
+  font-size: var(--fs-caption);
+  cursor: default;
+}
+.tab:hover {
+  background: var(--bg-hover);
+}
+.tabOn {
+  background: var(--bg-content);
+  color: var(--fg-1);
+}
+.tabTitle {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--line);
+}
+.address {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+  background: var(--bg-input);
+  color: var(--fg-1);
+  font: var(--fs-caption) var(--font-mono);
+  outline: none;
+}
+.address:focus {
+  border-color: var(--accent);
+}
+/* The page itself: shown at the size it was laid out for, input mapped back to its pixels. */
+.viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-base);
+  outline: none;
+}
+.viewport:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: top left;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.message {
+  display: grid;
+  place-items: center;
+  gap: 12px;
+  height: 100%;
+  padding: 24px;
+  color: var(--fg-2);
+  text-align: center;
+  line-height: 19px;
+}

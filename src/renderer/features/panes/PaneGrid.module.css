@@ -82,9 +82,16 @@
   flex: none;
 }
 
+/* The terminal and, when open, its browser side by side. */
+.split {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
 .body {
   position: relative;
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
 }

@@ -28,9 +28,9 @@ export type WorkspaceOp =
   | { op: 'active'; projectId: string | null };
 
 const PROJECT_FIELDS = ['name', 'path', 'color'] as const;
-const TERMINAL_FIELDS = ['name', 'color', 'profileId', 'lastCwd', 'nameLocked', 'claude'] as const;
+const TERMINAL_FIELDS = ['name', 'color', 'profileId', 'lastCwd', 'nameLocked', 'claude', 'browser'] as const;
 /** Optional fields: null (or absent) removes them. */
-const OPTIONAL = new Set<string>(['nameLocked', 'claude']);
+const OPTIONAL = new Set<string>(['nameLocked', 'claude', 'browser']);
 
 /** Deep equality of JSON values, whatever the key order. */
 export function same(a: unknown, b: unknown): boolean {

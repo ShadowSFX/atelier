@@ -388,6 +388,8 @@ export class RemoteServer {
     if (args.length > 8) throw new Error('too many arguments');
     // A remote view's terminals are its own: attaching goes to the hub with its view id.
     if (channel === 'term:attach') return this.deps.host.terminals.attach(args[0] as AttachRequest, viewId);
+    if (channel === 'browser:open') return this.deps.host.browser.open(String(args[0]), viewId);
+    if (channel === 'browser:close-view') return this.deps.host.browser.closeView(String(args[0]), viewId);
     const fn = this.deps.host.handlers[channel as keyof HostInvoke] as (...a: unknown[]) => unknown;
     return fn(...args);
   }

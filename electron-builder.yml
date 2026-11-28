@@ -18,6 +18,8 @@ files:
 asarUnpack:
   - node_modules/node-pty/**
   - node_modules/koffi/**
+  # Run by Claude Code's MCP wrapper (agent-browser) as a separate node process.
+  - node_modules/chrome-devtools-mcp/**
 
 # node-pty ships N-API prebuilds (Windows) or is built against Node headers on install (Linux); koffi bundles its
 # binaries. N-API modules load in Electron as they are, so nothing is rebuilt for Electron's ABI.

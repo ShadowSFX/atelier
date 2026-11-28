@@ -15,6 +15,8 @@ export interface TerminalSpec {
   nameLocked?: boolean;
   /** The Claude Code session of this terminal (resumed when the terminal starts, if it was running). */
   claude?: ClaudeSessionRef;
+  /** Its browser panel is open beside the terminal (the browser itself runs on the host). */
+  browser?: { open: boolean };
 }
 
 /** A terminal's Claude session, persisted so it comes back after a restart or a power cut. */
@@ -80,6 +82,10 @@ const RawTerminal = z.object({
       codeMode: z.boolean().catch(false),
       active: z.boolean().catch(false),
     })
+    .optional()
+    .catch(undefined),
+  browser: z
+    .object({ open: z.boolean().catch(false) })
     .optional()
     .catch(undefined),
 });

@@ -30,6 +30,8 @@ export interface HubDeps {
   setTitle(terminalId: string, title: string): string;
   /** A Claude session started in a terminal (new, resumed, cleared or forked): its id, to resume it later. */
   onSession?(terminalId: string, session: { sessionId: string; codeMode: boolean }): void;
+  /** The DevTools address of the caller's own terminal browser (started if needed). */
+  browserEndpoint?(terminalId: string): Promise<string>;
   /** A Claude session reported the plan's usage limits (statusLine), already validated. */
   onUsage?(usage: ClaudeUsage): void;
 }
@@ -178,6 +180,11 @@ export class HubServer {
         const title = cleanTitle(req.title);
         if (!title) throw new Error('the title is empty');
         return this.deps.setTitle(who.terminalId, title);
+      }
+      case 'browser_endpoint': {
+        // Always the caller's own terminal's browser: the token says which one.
+        if (!this.deps.browserEndpoint) throw new Error('no browser');
+        return this.deps.browserEndpoint(who.terminalId);
       }
       default:
         log.warn('hub: unknown op', req);

@@ -16,6 +16,9 @@ export const api: AtelierApi = window.atelier;
 
 type Listener = (frame: Extract<PtyFrame, { t: 'data' | 'exit' | 'size' | 'stale' }>) => void;
 const listeners = new Map<string, Listener>();
+/** Each terminal's browser panel: its frames and tabs. */
+type BrowserListener = (frame: Extract<PtyFrame, { t: 'bframe' | 'btabs' }>) => void;
+const browserListeners = new Map<string, BrowserListener>();
 let port: MessagePort | null = null;
 const outbox: PtyFrame[] = [];
 
@@ -26,6 +29,7 @@ window.addEventListener('message', (e) => {
   port.onmessage = (m: MessageEvent<PtyFrame>) => {
     const f = m.data;
     if (f.t === 'data' || f.t === 'exit' || f.t === 'size' || f.t === 'stale') listeners.get(f.id)?.(f);
+    else if (f.t === 'bframe' || f.t === 'btabs') browserListeners.get(f.id)?.(f);
   };
   for (const f of outbox.splice(0)) port.postMessage(f);
 });
@@ -35,6 +39,12 @@ export const ptyPort = {
     listeners.set(id, listener);
     return () => {
       if (listeners.get(id) === listener) listeners.delete(id);
+    };
+  },
+  listenBrowser(id: string, listener: BrowserListener): () => void {
+    browserListeners.set(id, listener);
+    return () => {
+      if (browserListeners.get(id) === listener) browserListeners.delete(id);
     };
   },
   post(frame: PtyFrame): void {

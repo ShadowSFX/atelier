@@ -25,6 +25,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
+    "chrome-devtools-mcp": "1.14.0",
     "electron-log": "5.4.4",
     "electron-updater": "6.8.11",
     "koffi": "3.3.8",

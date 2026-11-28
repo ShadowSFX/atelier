@@ -25,6 +25,7 @@ import { SnapshotStore } from './store/snapshots';
 import { TerminalHub, type ViewPort } from './terminals/TerminalHub';
 import { WorkspaceService } from './workspace/WorkspaceService';
 import { FsService } from './fs/FsService';
+import { BrowserService } from './browser/BrowserService';
 
 export interface HostOptions {
   /** Where the host keeps its stores (workspace, snapshots, library, shell scripts, Claude files). */
@@ -64,6 +65,7 @@ export class HostCore {
   readonly stats: StatsService;
   readonly handlers: Handlers<HostInvoke>;
   readonly fs: FsService;
+  readonly browser: BrowserService;
   private hubReady = false;
   /** Quitting: shells dying now must not read as Claude sessions ending, and saves are ignored. */
   private frozen = false;
@@ -85,6 +87,7 @@ export class HostCore {
       hub: HubServer;
       ptys: PtyManager;
       terminals: TerminalHub;
+      browser: BrowserService;
       stats: StatsService;
       hubReady: boolean;
     },
@@ -100,6 +103,7 @@ export class HostCore {
     this.stats = parts.stats;
     this.hubReady = parts.hubReady;
     this.fs = new FsService(join(opts.userData, 'uploads'));
+    this.browser = parts.browser;
     this.handlers = { ...this.coreHandlers(), ...libraryHandlers };
   }
 
@@ -154,6 +158,7 @@ export class HostCore {
         hookScript: join(opts.appPath, 'out', 'main', 'agent-hook.js'),
         mcpScript: join(opts.appPath, 'out', 'main', 'agent-mcp.js'),
         statusScript: join(opts.appPath, 'out', 'main', 'agent-status.js'),
+        browserScript: join(opts.appPath, 'out', 'main', 'agent-browser.js'),
       });
     } catch (err) {
       log.error('claude integration files', err);
@@ -181,6 +186,7 @@ export class HostCore {
       delivery,
       readOutput: (terminalId, lines) => terminals.text(terminalId, lines),
       setTitle: (terminalId, title) => self.setTitle(terminalId, title),
+      browserEndpoint: (terminalId) => self.browser.endpoint(terminalId),
       onSession: (terminalId, session) => self.recordSession(terminalId, session),
       onUsage: (u) => usage.update(u),
     });
@@ -224,7 +230,16 @@ export class HostCore {
       scrollback: () => opts.settings().scrollback,
       onCwd: (id, path) => workspace.learn((ws) => opsForCwd(ws, id, path)),
       onClaudeEnded: (id) => workspace.learn((ws) => opsForClaudeEnded(ws, id)),
+      browserFrame: (viewId, f) =>
+        f.t === 'binput' ? browser.input(f.id, f.ev) : browser.drawn(f.id, viewId),
+      viewGone: (viewId) => browser.dropView(viewId),
+      terminalClosed: (id) => browser.stop(id),
       prepareResume: (sessionId) => self.prepareResume(sessionId),
+    });
+    const browser = new BrowserService({
+      dir: join(userData, 'browser'),
+      headless: () => opts.settings().browserHeadless,
+      post: (viewId, frame) => terminals.postTo(viewId, frame),
     });
     // A (re)started shell has no Claude session yet, whatever ran there before.
     ptys.on('spawned', (id) => delivery.terminalGone(id));
@@ -266,6 +281,7 @@ export class HostCore {
       hub,
       ptys,
       terminals,
+      browser,
       stats,
       hubReady,
     });
@@ -342,6 +358,7 @@ export class HostCore {
     this.usage.stop();
     this.library.stop();
     this.terminals.stop();
+    this.browser.stopAll();
     this.killAll();
     this.hub.stop();
     return this.ptys.settled();
@@ -376,7 +393,14 @@ export class HostCore {
       'upload:begin': (name, size) => this.fs.uploadBegin(name, size),
       'upload:chunk': (id, data) => this.fs.uploadChunk(id, data),
       'upload:end': (id) => this.fs.uploadEnd(id),
-      'snapshot:delete': (id) => this.snapshots.delete(id),
+      'snapshot:delete': (id) => {
+        this.snapshots.delete(id);
+        // Forgotten for good: its browser profile goes too.
+        this.browser.forget(id);
+      },
+      'browser:open': (id) => this.browser.open(id, 'local'),
+      'browser:close-view': (id) => this.browser.closeView(id, 'local'),
+      'browser:command': (id, c) => this.browser.command(id, c),
       'window:set-visible-stats': (path, ids) => this.stats.watch(path, ids),
       'claude:deliver-now': (id) => this.delivery.flush(id, true),
       'claude:seen': (id) => this.delivery.seen(id),

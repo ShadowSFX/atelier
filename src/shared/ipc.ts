@@ -8,6 +8,7 @@ import type { ClaudeUsage } from './usage';
 import type { ClaudeSessionRef, Workspace } from './workspace';
 import type { WorkspaceOp } from './workspaceSync';
 import type { FsListing, FsRoot, MkdirResult } from './files';
+import type { BrowserCommand, BrowserInput, BrowserOpen, BrowserTab } from './browser';
 import type {
   ConnectAnswer,
   ConnectionState,
@@ -199,6 +200,13 @@ export interface HostInvoke {
   'upload:chunk': (id: string, base64: string) => void;
   /** Resolves to the file's path on the host. */
   'upload:end': (id: string) => string;
+
+  // ───────────── Each terminal's browser ─────────────
+  /** Shows the terminal's browser in this view (started if needed); frames and tabs arrive on the terminal port. */
+  'browser:open': (terminalId: string) => BrowserOpen;
+  /** This view stops showing it (the browser keeps running for the terminal's Claude session). */
+  'browser:close-view': (terminalId: string) => void;
+  'browser:command': (terminalId: string, c: BrowserCommand) => void;
   'snapshot:delete': (terminalId: string) => void;
   'window:set-visible-stats': (projectPath: string | null, terminalIds: string[]) => void;
   'claude:deliver-now': (terminalId: string) => void;
@@ -335,6 +343,9 @@ export const HOST_INVOKE = {
   'upload:begin': true,
   'upload:chunk': true,
   'upload:end': true,
+  'browser:open': true,
+  'browser:close-view': true,
+  'browser:command': true,
   'snapshot:delete': true,
   'window:set-visible-stats': true,
   'claude:deliver-now': true,
@@ -486,4 +497,12 @@ export type PtyFrame =
   /** The terminal's size changed; `own`: this view sets it (else it shows the terminal at that size). */
   | { t: 'size'; id: string; cols: number; rows: number; own: boolean }
   /** This view fell too far behind and is no longer sent the output: it attaches again (a fresh screen). */
-  | { t: 'stale'; id: string };
+  | { t: 'stale'; id: string }
+  /** The terminal's browser: a frame of the tab on screen (JPEG, base64) of w × h device pixels. */
+  | { t: 'bframe'; id: string; data: string; w: number; h: number }
+  /** Its tabs changed (`closed`: the browser went away). */
+  | { t: 'btabs'; id: string; tabs: BrowserTab[]; active: string | null; closed?: boolean }
+  /** From a view: mouse or keyboard on the browser. */
+  | { t: 'binput'; id: string; ev: BrowserInput }
+  /** From a view: it drew the last frame (the next one may come). */
+  | { t: 'bdrawn'; id: string };

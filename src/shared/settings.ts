@@ -53,6 +53,8 @@ export const SettingsSchema = z.object({
   keepRunningInBackground: bool(false),
   /** Start Atelier (hidden, in the tray) when the user signs in. Needs keepRunningInBackground. */
   startAtLogin: bool(false),
+  /** Each terminal's browser runs without a window of its own on the host (it is seen in Atelier's panel). */
+  browserHeadless: bool(true),
   /** Desktop notifications: master switch, then one switch per event. */
   notifications: bool(true),
   /** Play the system's notification sound. */

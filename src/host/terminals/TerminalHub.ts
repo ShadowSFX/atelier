@@ -39,6 +39,12 @@ export interface TerminalHubDeps {
   onCwd: (terminalId: string, path: string) => void;
   /** The shell's prompt came back after a Claude session: it ended. */
   onClaudeEnded: (terminalId: string) => void;
+  /** A view's browser frames (mouse, keyboard, drawn): the terminal's browser handles them. */
+  browserFrame?: (viewId: string, f: Extract<PtyFrame, { t: 'binput' | 'bdrawn' }>) => void;
+  /** A view left (a reloaded window, a remote client gone). */
+  viewGone?: (viewId: string) => void;
+  /** A terminal closed on the host. */
+  terminalClosed?: (terminalId: string) => void;
   /** Before resuming a Claude session (see 'claude:prepare-resume'). */
   prepareResume: (sessionId: string) => Promise<{ attach: string | null; fresh: boolean }>;
   now?: () => number;
@@ -148,6 +154,7 @@ export class TerminalHub {
     const view = this.views.get(id);
     if (!view) return;
     this.views.delete(id);
+    this.deps.viewGone?.(id);
     try {
       view.port.close();
     } catch {
@@ -178,7 +185,14 @@ export class TerminalHub {
     }
   }
 
+  /** Sends a frame to one view (the terminal's browser to those showing it). */
+  postTo(viewId: string, frame: PtyFrame): void {
+    const view = this.views.get(viewId);
+    if (view) this.post(view, frame);
+  }
+
   private onFrame(view: View, f: PtyFrame): void {
+    if (f?.t === 'binput' || f?.t === 'bdrawn') return this.deps.browserFrame?.(view.id, f);
     const t = this.terms.get(f.id);
     const vt = view.terms.get(f.id);
     if (!t || !vt) return;
@@ -619,6 +633,7 @@ export class TerminalHub {
     t.screen.dispose();
     this.terms.delete(id);
     for (const view of this.views.values()) view.terms.delete(id);
+    this.deps.terminalClosed?.(id);
     this.claudeAt.delete(id);
     this.claudeSeen.delete(id);
   }

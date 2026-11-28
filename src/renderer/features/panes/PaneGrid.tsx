@@ -1,3 +1,5 @@
+import { BrowserPane } from '../browser/BrowserPane';
+import { toggleBrowser } from '../../state/browser';
 import { refuseLocalFolder } from '../../state/files';
 import {
   Dismiss12Regular,
@@ -5,6 +7,7 @@ import {
   Grid16Regular,
   SplitVertical16Regular,
   WindowConsole20Regular,
+  Globe16Regular,
 } from '@fluentui/react-icons';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { MAX_COLUMNS } from '@shared/constants';
@@ -113,6 +116,16 @@ function PaneSlot({ project, index, weight }: { project: Project; index: number;
           <bdi>{shortPath(term?.lastCwd ?? project.path, home)}</bdi>
         </span>
         <span className={s.paneTools}>
+          {term && (
+            <IconButton
+              label={t('browser.toggle')}
+              size="sm"
+              on={!!term.browser?.open}
+              onClick={() => toggleBrowser(term.id)}
+            >
+              <Globe16Regular />
+            </IconButton>
+          )}
           {columns < MAX_COLUMNS && (
             <IconButton label={`${t('pane.split')} (Ctrl+Shift+5)`} size="sm" onClick={() => splitActive()}>
               <SplitVertical16Regular />
@@ -125,14 +138,17 @@ function PaneSlot({ project, index, weight }: { project: Project; index: number;
           )}
         </span>
       </div>
-      <div ref={body} className={s.body}>
-        {ctrl && <SearchBar c={ctrl} />}
-        {moving ? (
-          <div className={s.starting}>{t('move.paneMoving')}</div>
-        ) : (
-          starting && <div className={s.starting}>{t('term.starting', term?.name ?? '')}</div>
-        )}
-        {dragging && <DropLayer index={index} full={columns >= MAX_COLUMNS} />}
+      <div className={s.split}>
+        <div ref={body} className={s.body}>
+          {ctrl && <SearchBar c={ctrl} />}
+          {moving ? (
+            <div className={s.starting}>{t('move.paneMoving')}</div>
+          ) : (
+            starting && <div className={s.starting}>{t('term.starting', term?.name ?? '')}</div>
+          )}
+          {dragging && <DropLayer index={index} full={columns >= MAX_COLUMNS} />}
+        </div>
+        {term?.browser?.open && <BrowserPane terminalId={term.id} />}
       </div>
     </section>
   );

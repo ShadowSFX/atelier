@@ -17,6 +17,7 @@ export default defineConfig({
           'agent-mcp': resolve(__dirname, 'src/agent/mcp.ts'),
           'agent-hook': resolve(__dirname, 'src/agent/hook.ts'),
           'agent-status': resolve(__dirname, 'src/agent/statusLine.ts'),
+          'agent-browser': resolve(__dirname, 'src/agent/browser.ts'),
         },
       },
     },

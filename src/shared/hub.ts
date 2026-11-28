@@ -66,7 +66,8 @@ export type HubRequest =
   | { t: 'req'; id: number; op: 'send'; to: string; message: string }
   | { t: 'req'; id: number; op: 'inbox' }
   | { t: 'req'; id: number; op: 'read_output'; terminal: string; lines: number }
-  | { t: 'req'; id: number; op: 'set_title'; title: string };
+  | { t: 'req'; id: number; op: 'set_title'; title: string }
+  | { t: 'req'; id: number; op: 'browser_endpoint' };
 
 export type HubResponse =
   { t: 'res'; id: number; ok: true; result: unknown } | { t: 'res'; id: number; ok: false; error: string };
