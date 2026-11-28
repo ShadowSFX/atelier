@@ -1,6 +1,6 @@
 import { hostname } from 'node:os';
 import type { IMarker } from '@xterm/headless';
-import { LAUNCH_FALLBACK_MS, SNAPSHOT_INTERVAL_MS } from '@shared/constants';
+import { FLOW_HIGH_WATER, LAUNCH_FALLBACK_MS, SNAPSHOT_INTERVAL_MS } from '@shared/constants';
 import { translate, type Lang } from '@shared/i18n';
 import type {
   AttachRequest,
@@ -44,6 +44,28 @@ export interface TerminalHubDeps {
   now?: () => number;
 }
 
+/** A view that falls this long above FLOW_HIGH_WATER, while others watch the terminal too, stops holding it back. */
+export const STALE_AFTER_MS = 2_000;
+
+/** One window or remote client attached to the host. */
+interface View {
+  id: string;
+  port: ViewPort;
+  /** The terminals it attached. */
+  terms: Map<string, ViewTerm>;
+}
+
+interface ViewTerm {
+  /** Characters sent and not acknowledged yet. */
+  unacked: number;
+  /** Since when it has been above FLOW_HIGH_WATER (null: it isn't). */
+  over: number | null;
+  /** The size its pane would like. */
+  desired: { cols: number; rows: number } | null;
+  /** Fell behind: not sent output until it attaches again. */
+  stale: boolean;
+}
+
 interface Term {
   id: string;
   projectId: string;
@@ -51,8 +73,10 @@ interface Term {
   screen: Screen;
   /** Characters of output so far (the sequence number of the last chunk). */
   seq: number;
-  /** The view attached this terminal: it is sent its output. */
-  viewing: boolean;
+  /** Characters the host's screen has not parsed yet. */
+  backlog: number;
+  /** The view that sets the size (the last one that typed); null: none yet. */
+  owner: string | null;
   status: TerminalStatus;
   rev: number;
   exitCode?: number;
@@ -83,7 +107,7 @@ interface Term {
  */
 export class TerminalHub {
   private readonly terms = new Map<string, Term>();
-  private port: ViewPort | null = null;
+  private readonly views = new Map<string, View>();
   /** Last time each terminal was seen with a Claude session (a long "command" that was Claude is not news). */
   private readonly claudeAt = new Map<string, number>();
   private readonly timer: NodeJS.Timeout;
@@ -95,54 +119,144 @@ export class TerminalHub {
     deps.ptys.on('exit', (id, code) => this.exited(id, code));
     this.timer = setInterval(() => this.saveSnapshots(false), SNAPSHOT_INTERVAL_MS);
     this.timer.unref?.();
+    this.staleTimer = setInterval(() => this.checkStale(), 500);
+    this.staleTimer.unref?.();
   }
+
+  private readonly staleTimer: NodeJS.Timeout;
 
   // ───────────── Views ─────────────
 
-  /** A (re)loaded view: it attaches the terminals it shows again. */
+  /** This computer's window (re)loaded: it attaches the terminals it shows again. */
   attachPort(port: ViewPort): void {
-    this.port?.close();
-    this.port = port;
-    for (const t of this.terms.values()) t.viewing = false;
-    port.on('message', (e) => this.onFrame(e.data as PtyFrame));
-    port.start();
-    this.deps.ptys.resetAcks();
+    this.addView('local', port);
   }
 
-  private post(frame: PtyFrame): boolean {
-    if (!this.port) return false;
+  /** A view connects (a window, a remote client); one with the same id replaces it. Returns its removal. */
+  addView(id: string, port: ViewPort): () => void {
+    this.removeView(id);
+    const view: View = { id, port, terms: new Map() };
+    this.views.set(id, view);
+    port.on('message', (e) => this.onFrame(view, e.data as PtyFrame));
+    port.start();
+    return () => {
+      if (this.views.get(id) === view) this.removeView(id);
+    };
+  }
+
+  removeView(id: string): void {
+    const view = this.views.get(id);
+    if (!view) return;
+    this.views.delete(id);
     try {
-      this.port.postMessage(frame);
+      view.port.close();
+    } catch {
+      /* already closed */
+    }
+    for (const termId of view.terms.keys()) {
+      const t = this.terms.get(termId);
+      if (!t) continue;
+      if (t.owner === id) t.owner = null;
+      this.updateLoad(t);
+    }
+  }
+
+  private post(view: View, frame: PtyFrame): boolean {
+    try {
+      view.port.postMessage(frame);
       return true;
     } catch {
       return false;
     }
   }
 
-  private onFrame(f: PtyFrame): void {
+  /** The views showing a terminal (and not left behind). */
+  private *viewers(t: Term): Generator<[View, ViewTerm]> {
+    for (const view of this.views.values()) {
+      const vt = view.terms.get(t.id);
+      if (vt && !vt.stale) yield [view, vt];
+    }
+  }
+
+  private onFrame(view: View, f: PtyFrame): void {
     const t = this.terms.get(f.id);
-    if (!t) return;
+    const vt = view.terms.get(f.id);
+    if (!t || !vt) return;
     switch (f.t) {
       case 'input':
-        if (typeof f.d === 'string') this.input(t, f.d);
+        if (typeof f.d !== 'string') break;
+        // Typing takes the size: the terminal follows this view's pane from now on.
+        if (t.owner !== view.id) {
+          t.owner = view.id;
+          if (vt.desired) this.setSize(t, vt.desired.cols, vt.desired.rows, true);
+        }
+        this.input(t, f.d);
         break;
       case 'resize':
         if (f.cols >= 2 && f.rows >= 1) {
-          t.screen.resize(f.cols, f.rows);
-          this.deps.ptys.resize(t.id, f.cols, f.rows);
+          vt.desired = { cols: f.cols | 0, rows: f.rows | 0 };
+          if (t.owner === view.id || t.owner === null) {
+            t.owner = view.id;
+            this.setSize(t, vt.desired.cols, vt.desired.rows, false);
+          }
         }
         break;
       case 'ack':
-        this.deps.ptys.ack(t.id, Number(f.n) || 0);
+        vt.unacked = Math.max(0, vt.unacked - (Number(f.n) || 0));
+        if (vt.unacked < FLOW_HIGH_WATER) vt.over = null;
+        this.updateLoad(t);
         break;
+    }
+  }
+
+  /** Resizes the shell and the screen; the other views are told (they show it at that size). */
+  private setSize(t: Term, cols: number, rows: number, tellOwner: boolean): void {
+    const changed = cols !== t.screen.cols || rows !== t.screen.rows;
+    t.screen.resize(cols, rows);
+    this.deps.ptys.resize(t.id, cols, rows);
+    if (!changed && !tellOwner) return;
+    for (const [view] of this.viewers(t)) {
+      const own = view.id === t.owner;
+      if (own && !tellOwner) continue;
+      this.post(view, { t: 'size', id: t.id, cols: t.screen.cols, rows: t.screen.rows, own });
+    }
+  }
+
+  /** The shell waits for the slowest reader: the host's screen or a view. */
+  private updateLoad(t: Term): void {
+    let load = t.backlog;
+    for (const [, vt] of this.viewers(t)) load = Math.max(load, vt.unacked);
+    this.deps.ptys.setLoad(t.id, load);
+  }
+
+  /**
+   * A view that stays far behind while others watch the same terminal (a slow connection) no longer holds the
+   * shell back: it is told it is stale and attaches again, getting the screen as it is by then.
+   */
+  private checkStale(): void {
+    const now = this.now();
+    for (const t of this.terms.values()) {
+      const viewers = [...this.viewers(t)];
+      if (viewers.length < 2) continue;
+      for (const [view, vt] of viewers) {
+        if (vt.unacked <= FLOW_HIGH_WATER) continue;
+        vt.over ??= now;
+        if (now - vt.over < STALE_AFTER_MS) continue;
+        vt.stale = true;
+        vt.unacked = 0;
+        this.post(view, { t: 'stale', id: t.id });
+        this.updateLoad(t);
+      }
     }
   }
 
   // ───────────── Attach / start ─────────────
 
-  async attach(req: AttachRequest): Promise<AttachResult> {
+  async attach(req: AttachRequest, viewId = 'local'): Promise<AttachResult> {
     if (typeof req?.terminalId !== 'string' || !req.terminalId)
       return { ok: false, error: 'invalid request' };
+    const view = this.views.get(viewId);
+    if (!view) return { ok: false, error: 'not connected' };
     let t = this.terms.get(req.terminalId);
     const fresh = !t;
     if (!t) {
@@ -151,7 +265,13 @@ export class TerminalHub {
     }
     t.name = req.name;
     t.projectId = req.projectId;
-    t.screen.resize(req.cols, req.rows);
+    const desired = { cols: Math.max(2, req.cols | 0), rows: Math.max(1, req.rows | 0) };
+    // The first view (or the one that sets the size already) sizes the terminal; others show it at its size.
+    if (t.owner === null || t.owner === viewId || !this.views.has(t.owner)) {
+      t.owner = viewId;
+      t.screen.resize(desired.cols, desired.rows);
+      if (!fresh) this.deps.ptys.resize(t.id, desired.cols, desired.rows);
+    }
     if (fresh) {
       this.restoreSnapshot(t);
       void this.start(t, req);
@@ -160,11 +280,10 @@ export class TerminalHub {
         this.inject(t, this.resetSequence(t));
         void this.start(t, req);
       }
-    } else {
-      this.deps.ptys.resize(t.id, req.cols, req.rows);
     }
     // From now on the view is sent the output; what came before is in the screen it gets.
-    t.viewing = true;
+    view.terms.set(t.id, { unacked: 0, over: null, desired, stale: false });
+    this.updateLoad(t);
     const seq = t.seq;
     await t.screen.settle();
     return {
@@ -173,21 +292,26 @@ export class TerminalHub {
       seq,
       cols: t.screen.cols,
       rows: t.screen.rows,
+      own: t.owner === viewId,
       state: this.state(t),
     };
   }
 
   private create(req: AttachRequest): Term {
-    const screen = new Screen(req.cols, req.rows, this.deps.scrollback(), (n) =>
-      this.deps.ptys.setBacklog(req.terminalId, n),
-    );
+    const screen = new Screen(req.cols, req.rows, this.deps.scrollback(), (n) => {
+      const t = this.terms.get(req.terminalId);
+      if (!t) return;
+      t.backlog = n;
+      this.updateLoad(t);
+    });
     const t: Term = {
       id: req.terminalId,
       projectId: req.projectId,
       name: req.name,
       screen,
       seq: 0,
-      viewing: false,
+      backlog: 0,
+      owner: null,
       status: 'starting',
       rev: 0,
       kind: 'other',
@@ -315,11 +439,10 @@ export class TerminalHub {
 
   // ───────────── Output and input ─────────────
 
-  /** A batch of the shell's output: the screen parses it, the view is sent it. */
-  private output(id: string, data: string): boolean {
+  /** A batch of the shell's output: the screen parses it, the views are sent it. */
+  private output(id: string, data: string): void {
     const t = this.terms.get(id);
-    if (!t) return false;
-    return this.push(t, data);
+    if (t) this.push(t, data);
   }
 
   /** Output the host itself writes (a restored snapshot, a reset, a failure message): it reaches views the same way. */
@@ -327,11 +450,13 @@ export class TerminalHub {
     this.push(t, data);
   }
 
-  private push(t: Term, data: string): boolean {
+  private push(t: Term, data: string): void {
     t.seq += data.length;
     t.dirty = true;
     t.screen.write(data);
-    return t.viewing && this.post({ t: 'data', id: t.id, d: data, s: t.seq });
+    const frame: PtyFrame = { t: 'data', id: t.id, d: data, s: t.seq };
+    for (const [view, vt] of this.viewers(t)) if (this.post(view, frame)) vt.unacked += data.length;
+    this.updateLoad(t);
   }
 
   private input(t: Term, d: string): void {
@@ -353,7 +478,7 @@ export class TerminalHub {
       t,
       `\r\n\x1b[2m${translate(l, 'term.exited', code)} ${translate(l, 'term.restartHint')}\x1b[0m\r\n`,
     );
-    if (t.viewing) this.post({ t: 'exit', id, code });
+    for (const [view] of this.viewers(t)) this.post(view, { t: 'exit', id, code });
     this.setState(t, { status: 'exited', exitCode: code });
     this.saveSnapshot(t);
   }
@@ -493,6 +618,7 @@ export class TerminalHub {
     this.saveSnapshot(t);
     t.screen.dispose();
     this.terms.delete(id);
+    for (const view of this.views.values()) view.terms.delete(id);
     this.claudeAt.delete(id);
     this.claudeSeen.delete(id);
   }
@@ -500,6 +626,7 @@ export class TerminalHub {
   /** Quitting: every screen is saved (the shells are killed by the host). */
   stop(): void {
     clearInterval(this.timer);
+    clearInterval(this.staleTimer);
     this.saveSnapshots(true);
   }
 }

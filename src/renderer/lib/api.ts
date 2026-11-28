@@ -14,7 +14,7 @@ export const api: AtelierApi = window.atelier;
 // ───────────── PTY data port ─────────────
 // Output of every terminal arrives on one MessagePort, tagged with the terminal id.
 
-type Listener = (frame: Extract<PtyFrame, { t: 'data' | 'exit' }>) => void;
+type Listener = (frame: Extract<PtyFrame, { t: 'data' | 'exit' | 'size' | 'stale' }>) => void;
 const listeners = new Map<string, Listener>();
 let port: MessagePort | null = null;
 const outbox: PtyFrame[] = [];
@@ -25,7 +25,7 @@ window.addEventListener('message', (e) => {
   port = e.ports[0];
   port.onmessage = (m: MessageEvent<PtyFrame>) => {
     const f = m.data;
-    if (f.t === 'data' || f.t === 'exit') listeners.get(f.id)?.(f);
+    if (f.t === 'data' || f.t === 'exit' || f.t === 'size' || f.t === 'stale') listeners.get(f.id)?.(f);
   };
   for (const f of outbox.splice(0)) port.postMessage(f);
 });

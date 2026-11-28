@@ -23,10 +23,8 @@ interface Session {
   proc: pty.IPty;
   pending: string;
   flushTimer: NodeJS.Timeout | null;
-  /** Characters sent to the view and not yet acknowledged (written by its xterm). */
-  unacked: number;
-  /** Characters the host's own screen (headless xterm) has not parsed yet. */
-  backlog: number;
+  /** How far behind its readers are (characters): the host's screen or the views, whichever is furthest. */
+  load: number;
   paused: boolean;
   exited: boolean;
 }
@@ -73,16 +71,13 @@ function isDirectory(path: string): boolean {
   }
 }
 
-/**
- * Where a terminal's output goes once batched (the host's screen and the views). Returns true when a view was sent
- * the chunk: its xterm will acknowledge it.
- */
-export type PtySink = (terminalId: string, data: string) => boolean;
+/** Where a terminal's output goes once batched (the host's screen and the views). */
+export type PtySink = (terminalId: string, data: string) => void;
 
 /**
- * Owns every shell process. Output is merged for PTY_BATCH_MS and handed to the sink; the view's xterm acknowledges
- * what it has written and the PTY is paused while the view or the host's own screen is FLOW_HIGH_WATER behind, so a
- * flood (`cat` of a huge file) never freezes the UI or grows memory without bound.
+ * Owns every shell process. Output is merged for PTY_BATCH_MS and handed to the sink; its readers report
+ * how far behind they are (setLoad) and the PTY is paused while that is above FLOW_HIGH_WATER, so a flood (`cat` of
+ * a huge file) never freezes the UI or grows memory without bound.
  */
 export class PtyManager extends EventEmitter<{
   exit: [id: string, code: number];
@@ -91,7 +86,7 @@ export class PtyManager extends EventEmitter<{
   private readonly sessions = new Map<string, Session>();
   /** Bumped by every spawn and kill of a terminal: a spawn that was overtaken while awaiting gives up. */
   private readonly generation = new Map<string, number>();
-  private sink: PtySink = () => false;
+  private sink: PtySink = () => undefined;
   /**
    * Windows: shells are killed and spawned one at a time. node-pty's ConPTY keeps every pty in a global list that its
    * exit threads (one per shell) edit without a lock (conpty.cc remove_pty_baton): shells dying together corrupt it
@@ -111,27 +106,11 @@ export class PtyManager extends EventEmitter<{
     this.sink = sink;
   }
 
-  /** A new view replaced the old one: what was sent to the old one will never be acknowledged. */
-  resetAcks(): void {
-    for (const s of this.sessions.values()) {
-      s.unacked = 0;
-      this.balance(s);
-    }
-  }
-
-  /** The view wrote `n` characters. */
-  ack(id: string, n: number): void {
+  /** How many characters of the terminal's output its readers still have to process. */
+  setLoad(id: string, n: number): void {
     const s = this.sessions.get(id);
     if (!s) return;
-    s.unacked = Math.max(0, s.unacked - n);
-    this.balance(s);
-  }
-
-  /** The host's screen has this many characters of the terminal still to parse. */
-  setBacklog(id: string, n: number): void {
-    const s = this.sessions.get(id);
-    if (!s) return;
-    s.backlog = n;
+    s.load = n;
     this.balance(s);
   }
 
@@ -207,8 +186,7 @@ export class PtyManager extends EventEmitter<{
       proc,
       pending: '',
       flushTimer: null,
-      unacked: 0,
-      backlog: 0,
+      load: 0,
       paused: false,
       exited: false,
     };
@@ -245,15 +223,14 @@ export class PtyManager extends EventEmitter<{
     if (!s.pending) return;
     const d = s.pending;
     s.pending = '';
-    // Not sent to a view (none attached): nobody will acknowledge it, only the host's screen holds the shell back.
-    if (this.sink(s.id, d)) s.unacked += d.length;
+    this.sink(s.id, d);
     this.balance(s);
   }
 
-  /** Pauses the shell while its output is too far ahead of the view or the host's screen, resumes once caught up. */
+  /** Pauses the shell while its readers are too far behind, resumes once they caught up. */
   private balance(s: Session): void {
     if (s.exited) return;
-    const behind = Math.max(s.unacked, s.backlog) + s.pending.length;
+    const behind = s.load + s.pending.length;
     if (!s.paused && behind > FLOW_HIGH_WATER) {
       s.paused = true;
       s.proc.pause();

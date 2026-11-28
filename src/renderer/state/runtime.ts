@@ -21,6 +21,8 @@ export interface TerminalRuntime {
   progress?: { state: number; value: number };
   /** Git branch reported by Atelier's prompt (OSC 633 P GitBranch). */
   branch?: string;
+  /** Another view typed in this terminal last: it sets the size, this one shows the terminal at it. */
+  sizedElsewhere?: boolean;
 }
 
 interface RuntimeState {

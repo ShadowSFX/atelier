@@ -47,6 +47,7 @@ export interface SearchState {
 }
 
 type Listener = () => void;
+type ViewFrame = Extract<PtyFrame, { t: 'data' | 'exit' | 'size' | 'stale' }>;
 
 /**
  * One terminal: an xterm instance (created once, never re-opened) bound to a shell through the PTY port.
@@ -84,7 +85,9 @@ export class TerminalController {
   /** Sequence number of the last output written (frames at or below it are already on screen). */
   private seq = 0;
   /** Frames that arrive while an attach waits for the host's screen (null: not attaching). */
-  private held: Extract<PtyFrame, { t: 'data' | 'exit' }>[] | null = null;
+  private held: ViewFrame[] | null = null;
+  /** Another view sets the size: this one shows the terminal at the host's size instead of fitting its pane. */
+  private follow: { cols: number; rows: number } | null = null;
   private readonly listeners = new Set<Listener>();
   private readonly observer: ResizeObserver;
   searchState: SearchState = {
@@ -276,6 +279,7 @@ export class TerminalController {
       this.term.write(`\r\n\x1b[31m${t('term.spawnFailed', terminal.name, r.error)}\x1b[0m\r\n`);
       return;
     }
+    this.setFollow(r.own ? null : { cols: r.cols, rows: r.rows });
     if (r.cols !== this.term.cols || r.rows !== this.term.rows) this.term.resize(r.cols, r.rows);
     // The host's screen is the whole story: prompt marks of the old one go with it.
     this.term.reset();
@@ -285,7 +289,7 @@ export class TerminalController {
     this.seq = r.seq;
     this.applyState(r.state);
     if (r.state.status === 'running' && r.screen) patchRuntime(this.id, { ready: true });
-    for (const f of held) this.onFrame(f);
+    for (const f of held) if (f.t !== 'stale') this.onFrame(f);
     this.lastSize = '';
     this.fitNow(true);
   }
@@ -453,6 +457,20 @@ export class TerminalController {
     // Parked terminals keep their pane size; only the first fit (before the shell starts) uses the parking size.
     if (!this.visible && !force) return;
     if (this.host.clientWidth < 20 || this.host.clientHeight < 10) return; // collapsed
+    if (this.follow) {
+      // Another view sets the size: show the terminal at it, and tell the host what this pane would like (it
+      // becomes the size when the user types here).
+      const want = this.fit.proposeDimensions();
+      if (this.term.cols !== this.follow.cols || this.term.rows !== this.follow.rows)
+        this.term.resize(this.follow.cols, this.follow.rows);
+      if (!want || want.cols < 2 || want.rows < 1) return;
+      const key = `${want.cols}x${want.rows}`;
+      if (force || key !== this.lastSize) {
+        this.lastSize = key;
+        ptyPort.post({ t: 'resize', id: this.id, cols: want.cols, rows: want.rows });
+      }
+      return;
+    }
     try {
       this.fit.fit();
     } catch {
@@ -468,11 +486,24 @@ export class TerminalController {
 
   // ───────────── Data ─────────────
 
-  private onFrame(f: Extract<PtyFrame, { t: 'data' | 'exit' }>): void {
+  private setFollow(size: { cols: number; rows: number } | null): void {
+    this.follow = size;
+    patchRuntime(this.id, { sizedElsewhere: !!size });
+  }
+
+  private onFrame(f: ViewFrame): void {
     if (this.held) {
       this.held.push(f);
       return;
     }
+    if (f.t === 'size') {
+      this.setFollow(f.own ? null : { cols: f.cols, rows: f.rows });
+      if (f.own) this.fitNow(true);
+      else if (f.cols !== this.term.cols || f.rows !== this.term.rows) this.term.resize(f.cols, f.rows);
+      return;
+    }
+    // Fell behind while others watch: the host stopped sending; attach again for the screen as it is now.
+    if (f.t === 'stale') return void this.attachHost(false);
     if (f.t === 'data') {
       const n = f.d.length;
       // Already part of the screen the host sent on attach: only acknowledged.

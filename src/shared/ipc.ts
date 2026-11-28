@@ -73,6 +73,8 @@ export type AttachResult =
       seq: number;
       cols: number;
       rows: number;
+      /** This view sets the terminal's size (it typed last); otherwise it shows the terminal at cols × rows. */
+      own: boolean;
       state: TerminalState;
     }
   | { ok: false; error: string };
@@ -401,4 +403,8 @@ export type PtyFrame =
   | { t: 'exit'; id: string; code: number }
   | { t: 'input'; id: string; d: string }
   | { t: 'resize'; id: string; cols: number; rows: number }
-  | { t: 'ack'; id: string; n: number };
+  | { t: 'ack'; id: string; n: number }
+  /** The terminal's size changed; `own`: this view sets it (else it shows the terminal at that size). */
+  | { t: 'size'; id: string; cols: number; rows: number; own: boolean }
+  /** This view fell too far behind and is no longer sent the output: it attaches again (a fresh screen). */
+  | { t: 'stale'; id: string };

@@ -6,11 +6,11 @@ vi.mock('../../src/host/log', () => ({ log: { warn() {}, error() {}, info() {} }
 const { TerminalHub } = await import('../../src/host/terminals/TerminalHub');
 
 class FakePtys extends EventEmitter {
-  sink: (id: string, d: string) => boolean = () => false;
+  sink: (id: string, d: string) => void = () => undefined;
   written: string[] = [];
   spawned: { cols: number; rows: number; env?: Record<string, string> }[] = [];
   killed: string[] = [];
-  setSink(s: (id: string, d: string) => boolean) {
+  setSink(s: (id: string, d: string) => void) {
     this.sink = s;
   }
   async spawn(req: { cols: number; rows: number; env?: Record<string, string> }) {
@@ -25,9 +25,10 @@ class FakePtys extends EventEmitter {
     this.killed.push(id);
   }
   resize() {}
-  ack() {}
-  setBacklog() {}
-  resetAcks() {}
+  loads = new Map<string, number>();
+  setLoad(id: string, n: number) {
+    this.loads.set(id, n);
+  }
   /** The shell printed something (after batching). */
   out(id: string, d: string) {
     return this.sink(id, d);
@@ -103,8 +104,8 @@ describe('TerminalHub', () => {
     const { hub, ptys, frames } = setup();
     await hub.attach(req());
     await tick();
-    expect(ptys.out('t1', 'hello ')).toBe(true);
-    expect(ptys.out('t1', 'world')).toBe(true);
+    ptys.out('t1', 'hello ');
+    ptys.out('t1', 'world');
     const data = frames.filter((f) => f.t === 'data') as Extract<PtyFrame, { t: 'data' }>[];
     expect(data.map((f) => f.s)).toEqual([6, 11]);
     // A second attach (a reloaded window) gets a screen with everything up to the last frame.
@@ -119,8 +120,15 @@ describe('TerminalHub', () => {
     const { hub, ptys } = setup();
     await hub.attach(req());
     await tick();
-    hub.attachPort({ postMessage() {}, on: () => undefined, start() {}, close() {} });
-    expect(ptys.out('t1', 'unseen')).toBe(false);
+    const after: PtyFrame[] = [];
+    hub.attachPort({
+      postMessage: (m: unknown) => void after.push(m as PtyFrame),
+      on: () => undefined,
+      start() {},
+      close() {},
+    });
+    ptys.out('t1', 'unseen');
+    expect(after).toEqual([]);
     expect(await hub.text('t1', 10)).toContain('unseen');
   });
 
@@ -181,5 +189,82 @@ describe('TerminalHub', () => {
     expect(ptys.killed).toEqual(['t1']);
     expect(snapshots.get('t1')).toContain('keep me');
     expect(await hub.text('t1', 1)).toBeNull();
+  });
+  describe('several views', () => {
+    function secondView(hub: InstanceType<typeof TerminalHub>) {
+      const frames: PtyFrame[] = [];
+      let listener: (e: { data: unknown }) => void = () => {};
+      const remove = hub.addView('remote', {
+        postMessage: (m: unknown) => void frames.push(m as PtyFrame),
+        on: (_e: 'message', l: (e: { data: unknown }) => void) => (listener = l),
+        start() {},
+        close() {},
+      });
+      return { frames, send: (f: PtyFrame) => listener({ data: f }), remove };
+    }
+
+    it('sends the output to every view that attached the terminal', async () => {
+      const { hub, ptys, frames } = setup();
+      await hub.attach(req());
+      const b = secondView(hub);
+      const r = await hub.attach(req({ cols: 120, rows: 40 }), 'remote');
+      if (!r.ok) throw new Error('attach failed');
+      // The first view sets the size; the second shows the terminal at it.
+      expect(r).toMatchObject({ cols: 80, rows: 24, own: false });
+      ptys.out('t1', 'both');
+      expect(frames.some((f) => f.t === 'data' && f.d === 'both')).toBe(true);
+      expect(b.frames.some((f) => f.t === 'data' && f.d === 'both')).toBe(true);
+    });
+
+    it('gives the size to the view that types', async () => {
+      const { hub, ptys, frames, send } = setup();
+      const resized: [number, number][] = [];
+      ptys.resize = ((_id: string, c: number, r: number) => void resized.push([c, r])) as never;
+      await hub.attach(req());
+      await tick();
+      const b = secondView(hub);
+      await hub.attach(req({ cols: 120, rows: 40 }), 'remote');
+      b.send({ t: 'input', id: 't1', d: 'x' });
+      expect(resized.at(-1)).toEqual([120, 40]);
+      expect(frames.at(-1)).toEqual({ t: 'size', id: 't1', cols: 120, rows: 40, own: false });
+      expect(b.frames.at(-1)).toEqual({ t: 'size', id: 't1', cols: 120, rows: 40, own: true });
+      // Back to the first view when it types again.
+      send({ t: 'input', id: 't1', d: 'y' });
+      expect(resized.at(-1)).toEqual([80, 24]);
+      expect(ptys.written).toEqual(['x', 'y']);
+    });
+
+    it('lets a view that falls behind go stale instead of holding the shell for everyone', async () => {
+      let now = 0;
+      const { hub, ptys, send } = setup({ now: () => now });
+      await hub.attach(req());
+      await tick();
+      const b = secondView(hub);
+      await hub.attach(req(), 'remote');
+      const big = 'x'.repeat(150_000);
+      ptys.out('t1', big);
+      await hub.text('t1', 1); // the host's screen has parsed it
+      send({ t: 'ack', id: 't1', n: big.length }); // the first view keeps up, the second doesn't
+      expect(ptys.loads.get('t1')).toBeGreaterThan(100_000);
+      (hub as unknown as { checkStale(): void }).checkStale();
+      now += 2_500;
+      (hub as unknown as { checkStale(): void }).checkStale();
+      expect(b.frames.at(-1)).toEqual({ t: 'stale', id: 't1' });
+      expect(ptys.loads.get('t1')).toBeLessThan(100_000);
+      // Attaching again catches it up.
+      const again = await hub.attach(req(), 'remote');
+      expect(again.ok && again.screen.length).toBeGreaterThan(0);
+    });
+
+    it('frees the size when the view that set it leaves', async () => {
+      const { hub } = setup();
+      await hub.attach(req());
+      const b = secondView(hub);
+      await hub.attach(req({ cols: 120, rows: 40 }), 'remote');
+      hub.removeView('local');
+      const r = await hub.attach(req({ cols: 100, rows: 30 }), 'remote');
+      expect(r).toMatchObject({ cols: 100, rows: 30, own: true });
+      b.remove();
+    });
   });
 });
