@@ -30,7 +30,7 @@ export interface HubDeps {
   setTitle(terminalId: string, title: string): string;
   /** A Claude session started in a terminal (new, resumed, cleared or forked): its id, to resume it later. */
   onSession?(terminalId: string, session: { sessionId: string; codeMode: boolean }): void;
-  /** The DevTools address of the caller's own terminal browser (started if needed). */
+  /** The secret loopback address the caller's own terminal browser is driven at (it starts on the first connection). */
   browserEndpoint?(terminalId: string): Promise<string>;
   /** A Claude session reported the plan's usage limits (statusLine), already validated. */
   onUsage?(usage: ClaudeUsage): void;

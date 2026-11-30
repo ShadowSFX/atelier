@@ -1,15 +1,20 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:net';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { existsSync, mkdirSync, rmSync, statfsSync } from 'node:fs';
+import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import type { Readable, Writable } from 'node:stream';
+import { WebSocketServer } from 'ws';
 import type { BrowserCommand, BrowserInput, BrowserOpen, BrowserState, BrowserTab } from '@shared/browser';
 import { toUrl } from '@shared/browser';
 import type { PtyFrame } from '@shared/ipc';
 import { log } from '../log';
 import { which } from '../pty/profiles';
-import { Cdp } from './cdp';
+import { Cdp, pipeTransport } from './cdp';
+import { CdpMux } from './CdpMux';
 
-/** How long a browser has to open its DevTools port. */
+/** How long a browser has to answer on its pipe. */
 const START_TIMEOUT_MS = 20_000;
 
 interface Viewer {
@@ -19,9 +24,9 @@ interface Viewer {
 
 interface Instance {
   terminalId: string;
-  port: number;
-  /** null: a browser left running by a previous Atelier (adopted through its profile), closed over CDP. */
-  proc: ChildProcess | null;
+  proc: ChildProcess;
+  /** The browser's pipe, shared by Atelier (cdp) and the terminal's Claude session (its endpoint). */
+  mux: CdpMux;
   cdp: Cdp;
   tabs: Map<string, BrowserTab>;
   active: string | null;
@@ -83,43 +88,38 @@ export function findBrowser(): string | null {
   return null;
 }
 
-/** Where Atelier keeps a terminal browser's debugging port, in its profile. */
-const PORT_FILE = 'atelier-port';
-
-/** The port kept in a profile (Atelier's file, else Chrome's DevToolsActivePort); null when there is none. */
-function savedPort(profile: string): number | null {
-  for (const name of [PORT_FILE, 'DevToolsActivePort']) {
-    try {
-      const n = Number(readFileSync(join(profile, name), 'utf8').split(/\r?\n/)[0]);
-      if (Number.isInteger(n) && n > 0 && n < 65536) return n;
-    } catch {
-      /* not there */
-    }
+/** A small /dev/shm (containers): Chromium must not keep its shared memory there. */
+function smallShm(): boolean {
+  if (process.platform !== 'linux') return false;
+  try {
+    const s = statfsSync('/dev/shm');
+    return s.blocks * s.bsize < 512 * 1024 * 1024;
+  } catch {
+    return false;
   }
-  return null;
-}
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = createServer();
-    s.once('error', reject);
-    s.listen(0, '127.0.0.1', () => {
-      const a = s.address();
-      s.close(() => (a && typeof a === 'object' ? resolve(a.port) : reject(new Error('no port'))));
-    });
-  });
 }
 
 /**
- * One browser per terminal, started when first needed (the window opens its panel, or its Claude session asks for
- * it), with its own profile and a debugging port on loopback that only that terminal's Claude session is told about.
- * Its tabs are shown live in the views (a screencast of the tab on screen) and take their mouse and keyboard.
+ * The address a terminal's Claude session drives its browser at (chrome-devtools-mcp --wsEndpoint): loopback, but
+ * only with the path's secret. Anything else (Chrome's /json, a guessed path) gets a 404. Each connection is one more
+ * client of the browser's own pipe (CdpMux); the browser starts on the first one.
+ */
+interface Endpoint {
+  server: HttpServer;
+  wss: WebSocketServer;
+  url: string;
+}
+
+/**
+ * One browser per terminal, started when first needed (the window opens its panel, or its Claude session connects),
+ * with its own profile. Atelier talks to it over --remote-debugging-pipe: no debugging port, so no other process on
+ * the machine can drive it; the terminal's Claude session gets a secret address of its own (`endpoint`). Its tabs are
+ * shown live in the views (a screencast of the tab on screen) and take their mouse and keyboard.
  */
 export class BrowserService {
   private readonly instances = new Map<string, Instance>();
   private readonly starting = new Map<string, Promise<Instance>>();
-  /** The port each terminal's browser got: the same one when it starts again (Claude keeps its address). */
-  private readonly ports = new Map<string, number>();
+  private readonly endpoints = new Map<string, Promise<Endpoint>>();
 
   constructor(private readonly deps: BrowserDeps) {}
 
@@ -127,10 +127,59 @@ export class BrowserService {
     return findBrowser() !== null;
   }
 
-  /** The terminal's browser, started if needed; its DevTools address (for chrome-devtools-mcp). */
+  /** The address the terminal's Claude session drives its browser at; nothing starts until it connects. */
   async endpoint(terminalId: string): Promise<string> {
-    const i = await this.ensure(terminalId);
-    return `http://127.0.0.1:${i.port}`;
+    let p = this.endpoints.get(terminalId);
+    if (!p) {
+      p = this.listen(terminalId);
+      this.endpoints.set(terminalId, p);
+      p.catch(() => this.endpoints.delete(terminalId));
+    }
+    return (await p).url;
+  }
+
+  private async listen(terminalId: string): Promise<Endpoint> {
+    const secret = randomBytes(32).toString('base64url');
+    const path = `/devtools/browser/${secret}`;
+    const wanted = Buffer.from(path);
+    const server = createHttpServer((_req, res) => res.writeHead(404).end());
+    const wss = new WebSocketServer({
+      noServer: true,
+      perMessageDeflate: false,
+      maxPayload: 256 * 1024 * 1024,
+    });
+    server.on('upgrade', (req, socket, head) => {
+      const got = Buffer.from(req.url ?? '');
+      if (got.length !== wanted.length || !timingSafeEqual(got, wanted)) {
+        socket.end('HTTP/1.1 404 Not Found\r\n\r\n');
+        return;
+      }
+      socket.pause();
+      this.ensure(terminalId).then(
+        (inst) => {
+          // Paused while the browser started: ws reads it from here on.
+          socket.resume();
+          wss.handleUpgrade(req, socket, head, (ws) => {
+            const client = inst.mux.client();
+            client.onMessage((text) => ws.readyState === ws.OPEN && ws.send(text));
+            client.onClose(() => ws.close());
+            ws.on('message', (data) => client.send(String(data)));
+            ws.on('close', () => client.close());
+            ws.on('error', () => ws.terminate());
+          });
+        },
+        (err: unknown) => {
+          log.warn('browser for its Claude session failed to start', err);
+          socket.destroy();
+        },
+      );
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    const port = (server.address() as AddressInfo).port;
+    return { server, wss, url: `ws://127.0.0.1:${port}${path}` };
   }
 
   private ensure(terminalId: string): Promise<Instance> {
@@ -148,47 +197,55 @@ export class BrowserService {
     const exe = findBrowser();
     if (!exe) throw new Error('no-browser');
     const profile = join(this.deps.dir, terminalId.replace(/[^\w-]/g, '_'));
-    // The port is kept in the profile: after a crash, the next host starts on the same one (finding the browser that
-    // still runs there). Chrome only writes DevToolsActivePort for port 0.
-    const port = this.ports.get(terminalId) ?? savedPort(profile) ?? (await freePort());
-    this.ports.set(terminalId, port);
     try {
       mkdirSync(profile, { recursive: true });
-      writeFileSync(join(profile, PORT_FILE), String(port));
+      // Atelier before this version kept the debugging port there; the browser has none now.
+      rmSync(join(profile, 'atelier-port'), { force: true });
     } catch {
-      /* the profile folder can't be written: Chrome will say so */
+      /* the profile folder can't be written: the browser will say so */
     }
     const args = [
-      `--remote-debugging-port=${port}`,
-      '--remote-debugging-address=127.0.0.1',
+      '--remote-debugging-pipe',
       `--user-data-dir=${profile}`,
       '--no-first-run',
       '--no-default-browser-check',
       '--disable-features=Translate,MediaRouter',
       '--window-size=1280,800',
+      ...(smallShm() ? ['--disable-dev-shm-usage'] : []),
       ...(this.deps.headless() ? ['--headless=new'] : []),
       'about:blank',
     ];
-    let proc: ChildProcess | null = spawn(exe, args, { stdio: 'ignore', windowsHide: true });
-    let wsUrl: string;
+    // fd 3: commands to the browser, fd 4: its answers. The browser exits when they close (Atelier gone).
+    const proc = spawn(exe, args, {
+      stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    const transport = pipeTransport(proc.stdio[3] as Writable, proc.stdio[4] as Readable);
+    const mux = new CdpMux(transport);
+    const cdp = new Cdp(mux.client());
     try {
-      wsUrl = await this.debuggerUrl(port, proc);
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('the browser did not answer')), START_TIMEOUT_MS);
+        proc.once('exit', () => reject(new Error('the browser exited')));
+        proc.once('error', reject);
+        cdp.send('Browser.getVersion').then(
+          () => (clearTimeout(timer), resolve()),
+          (e: unknown) => (clearTimeout(timer), reject(e as Error)),
+        );
+      });
     } catch (err) {
-      // A browser left running on this profile by an Atelier that crashed: the new one handed over to it and
-      // exited. It wrote its port in the profile: adopt it.
-      const adopted = await this.adopt(profile);
-      if (!adopted) {
-        this.ports.delete(terminalId); // the port may be taken: another one next time
-        throw err;
-      }
-      proc = null;
-      wsUrl = adopted;
+      proc.kill();
+      throw err;
     }
-    const cdp = await Cdp.connect(wsUrl);
+    // The terminal closed while its browser was starting.
+    if (!this.starting.has(terminalId)) {
+      proc.kill();
+      throw new Error('stopped');
+    }
     const inst: Instance = {
       terminalId,
-      port: Number(new URL(wsUrl).port) || port,
       proc,
+      mux,
       cdp,
       tabs: new Map(),
       active: null,
@@ -199,7 +256,7 @@ export class BrowserService {
       refresh: null,
     };
     this.instances.set(terminalId, inst);
-    proc?.once('exit', () => this.gone(inst));
+    proc.once('exit', () => this.gone(inst));
     cdp.on('closed', () => this.gone(inst));
     cdp.on('event', (method, params, sessionId) => this.onEvent(inst, method, params, sessionId));
     await cdp.send('Target.setDiscoverTargets', { discover: true });
@@ -210,48 +267,24 @@ export class BrowserService {
       if (t.type === 'page') inst.tabs.set(t.targetId, { id: t.targetId, title: t.title, url: t.url });
     const first = [...inst.tabs.keys()][0];
     if (first) await this.show(inst, first);
-    log.info(`browser for ${terminalId} on port ${port}`);
+    log.info(`browser for ${terminalId} started`);
     return inst;
-  }
-
-  /** The DevTools address of a browser already running on this profile (the port Atelier kept there). */
-  private async adopt(profile: string): Promise<string | null> {
-    const port = savedPort(profile);
-    if (!port) return null;
-    try {
-      const v = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as {
-        webSocketDebuggerUrl?: string;
-      };
-      return v.webSocketDebuggerUrl ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  private async debuggerUrl(port: number, proc: ChildProcess): Promise<string> {
-    const until = Date.now() + START_TIMEOUT_MS;
-    let exited = false;
-    proc.once('exit', () => (exited = true));
-    while (Date.now() < until && !exited) {
-      try {
-        const r = await fetch(`http://127.0.0.1:${port}/json/version`);
-        const v = (await r.json()) as { webSocketDebuggerUrl?: string };
-        if (v.webSocketDebuggerUrl) return v.webSocketDebuggerUrl;
-      } catch {
-        /* not up yet */
-      }
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    proc.kill();
-    throw new Error(exited ? 'the browser exited' : 'the browser did not open its debugging port');
   }
 
   private gone(inst: Instance): void {
     if (this.instances.get(inst.terminalId) !== inst) return;
     this.instances.delete(inst.terminalId);
     this.watch(inst, false);
+    inst.cdp.close();
     for (const viewId of inst.viewers.keys())
       this.deps.post(viewId, { t: 'btabs', id: inst.terminalId, tabs: [], active: null, closed: true });
+  }
+
+  /** The tab on screen's session, once it is attached (a command right after the panel opened waits for it). */
+  private async sessionOf(inst: Instance, ms = 5_000): Promise<string | null> {
+    const until = Date.now() + ms;
+    while (!inst.session && inst.active && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+    return inst.session;
   }
 
   // ───────────── Tabs and screencast ─────────────
@@ -465,9 +498,12 @@ export class BrowserService {
   }
 
   async command(terminalId: string, c: BrowserCommand): Promise<void> {
-    const inst = this.instances.get(terminalId);
-    if (!inst || !c || typeof c !== 'object') return;
-    const s = inst.session;
+    if (!c || typeof c !== 'object') return;
+    // Typed right after the panel opened: the browser may still be starting, its tab attaching.
+    const inst =
+      this.instances.get(terminalId) ?? (await this.starting.get(terminalId)?.catch(() => undefined));
+    if (!inst) return;
+    const s = await this.sessionOf(inst);
     switch (c.kind) {
       case 'navigate': {
         const url = toUrl(String(c.url ?? ''));
@@ -553,19 +589,26 @@ export class BrowserService {
   stop(terminalId: string): void {
     const inst = this.instances.get(terminalId);
     this.starting.delete(terminalId);
+    const ep = this.endpoints.get(terminalId);
+    this.endpoints.delete(terminalId);
+    void ep?.then(
+      (e) => {
+        for (const ws of e.wss.clients) ws.terminate();
+        e.wss.close();
+        e.server.close();
+      },
+      () => undefined,
+    );
     if (!inst) return;
     this.instances.delete(terminalId);
     this.watch(inst, false);
-    // An adopted browser has no process of ours: it is asked to close.
-    if (inst.proc) inst.proc.kill();
-    else void inst.cdp.send('Browser.close').catch(() => undefined);
     inst.cdp.close();
+    inst.proc.kill();
   }
 
   /** The terminal is gone for good: its browser profile too. */
   forget(terminalId: string): void {
     this.stop(terminalId);
-    this.ports.delete(terminalId);
     const profile = join(this.deps.dir, terminalId.replace(/[^\w-]/g, '_'));
     // The browser may hold its files a moment after it was killed.
     setTimeout(
@@ -575,6 +618,7 @@ export class BrowserService {
   }
 
   stopAll(): void {
-    for (const id of [...this.instances.keys()]) this.stop(id);
+    for (const id of new Set([...this.instances.keys(), ...this.endpoints.keys(), ...this.starting.keys()]))
+      this.stop(id);
   }
 }

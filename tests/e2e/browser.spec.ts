@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import electronPath from 'electron';
+import WebSocket from 'ws';
 import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test';
 
 /** The renderer's inspection hook (src/renderer/terminal/registry.ts), as seen from page.evaluate. */
@@ -89,10 +90,21 @@ test.afterAll(() => {
   }
 });
 
-const pages = async (endpoint: string) =>
-  ((await (await fetch(`${endpoint}/json/list`)).json()) as { url: string; type: string }[]).filter(
-    (t) => t.type === 'page',
+/** The pages a CDP client at this address sees (as chrome-devtools-mcp connects: a WebSocket, no /json). */
+async function pages(endpoint: string): Promise<{ url: string; type: string }[]> {
+  const ws = new WebSocket(endpoint);
+  await new Promise((resolve, reject) => (ws.once('open', resolve), ws.once('error', reject)));
+  const answer = new Promise<{ result: { targetInfos: { url: string; type: string }[] } }>((resolve) =>
+    ws.on('message', (d) => {
+      const m = JSON.parse(String(d)) as { id?: number };
+      if (m.id === 1) resolve(m as never);
+    }),
   );
+  ws.send(JSON.stringify({ id: 1, method: 'Target.getTargets' }));
+  const { result } = await answer;
+  ws.close();
+  return result.targetInfos.filter((t) => t.type === 'page');
+}
 
 test("a terminal's own browser: shown and used in its pane, the one its Claude session drives", async () => {
   test.setTimeout(180_000);
@@ -135,8 +147,23 @@ test("a terminal's own browser: shown and used in its pane, the one its Claude s
     (_e, tid) => (globalThis as unknown as HostHook).__atelierHost.browser.endpoint(tid),
     id!,
   );
-  expect(endpoint).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+  expect(endpoint).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[\w-]{43}$/);
   expect((await pages(endpoint)).map((p) => p.url)).toContain(`http://localhost:${port}/`);
+  // Nothing else on this computer can drive it: no debugging port, and the address needs its secret.
+  const http = endpoint.replace(/^ws:/, 'http:').replace(/\/devtools\/.*$/, '');
+  expect((await fetch(`${http}/json/version`)).status).toBe(404);
+  await expect(pages(`${endpoint.slice(0, -4)}AAAA`)).rejects.toThrow();
+  const args = await app.evaluate(
+    (_e, tid) =>
+      (
+        globalThis as unknown as {
+          __atelierHost: { browser: { instances: Map<string, { proc: { spawnargs: string[] } }> } };
+        }
+      ).__atelierHost.browser.instances.get(tid)!.proc.spawnargs,
+    id!,
+  );
+  expect(args).toContain('--remote-debugging-pipe');
+  expect(args.some((a) => a.startsWith('--remote-debugging-port'))).toBe(false);
   // Another terminal's browser is another browser: it doesn't see this terminal's tabs.
   const other = await app.evaluate(
     (_e) => (globalThis as unknown as HostHook).__atelierHost.browser.endpoint('t-other-terminal'),
@@ -164,25 +191,6 @@ test("a terminal's own browser: shown and used in its pane, the one its Claude s
   await page.getByRole('button', { name: /Navegador de esta terminal|This terminal's browser/ }).click();
   await expect(page.getByRole('textbox', { name: /Dirección o búsqueda|Address or search/ })).toHaveCount(0);
   expect((await pages(endpoint)).length).toBe(2);
-
-  // ── After a crash, the new host finds the terminal's browser still running on its profile (a new one would hand
-  // over to it and exit): it adopts it, same address and tabs, instead of failing on the locked profile.
-  const adopted = await app.evaluate(async (_e, tid) => {
-    const b = (
-      globalThis as unknown as {
-        __atelierHost: {
-          browser: {
-            deps: unknown;
-            constructor: new (d: unknown) => { endpoint(id: string): Promise<string> };
-          };
-        };
-      }
-    ).__atelierHost.browser;
-    const afterCrash = new b.constructor(b.deps);
-    return afterCrash.endpoint(tid);
-  }, id!);
-  expect(adopted).toBe(endpoint);
-  expect((await pages(adopted)).map((p) => p.url)).toContain(`http://localhost:${port}/`);
 
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.destroy());
   await app.close().catch(() => undefined);
