@@ -304,6 +304,10 @@ export const STRINGS = {
   'host.local': ['Este equipo', 'This computer'],
   'host.chipLocal': ['Trabajando en este equipo', 'Working on this computer'],
   'host.chipRemote': ['Conectado a {0}: todo corre allí', 'Connected to {0}: everything runs there'],
+  'host.chipServer': [
+    'Conectado al servidor {0}: todo corre allí',
+    'Connected to the server {0}: everything runs there',
+  ],
   'host.connect': ['Conectar a otro Atelier…', 'Connect to another Atelier…'],
   'host.disconnect': ['Volver a este equipo', 'Back to this computer'],
   'host.saved': ['Equipos guardados', 'Saved computers'],
@@ -347,8 +351,8 @@ export const STRINGS = {
     'That Atelier is another version: update both computers.',
   ],
   'connect.errDisabled': [
-    'El acceso remoto está desactivado en ese equipo.',
-    'Remote access is off on that computer.',
+    'El acceso remoto está desactivado en ese equipo (en un servidor Linux: «sudo atelier-server setup»).',
+    'Remote access is off on that computer (on a Linux server: "sudo atelier-server setup").',
   ],
   'connect.errUnreachable': [
     'No responde ({0}). Revisa la dirección, que Atelier esté abierto allí y que el puerto llegue (VPN, firewall).',
@@ -818,6 +822,186 @@ export const STRINGS = {
   'time.year': ['hace 1 año', '1 year ago'],
   'time.years': ['hace {0} años', '{0} years ago'],
   'common.clear': ['Borrar', 'Clear'],
+  // The Linux server's command line (atelier-server)
+  'server.help': [
+    'Uso: atelier-server <comando>\n\n  setup               Configura el servicio (con sudo): cuenta, dirección, puerto y contraseña\n  status              Estado: acceso remoto, huella, clientes conectados, dispositivos\n  password            Cambia la contraseña (los dispositivos vuelven a iniciar sesión)\n  config              Muestra o cambia: --bind <IP> --port <n> --enable --disable\n  devices             Dispositivos que pueden conectarse\n  revoke <id>         Quita un dispositivo\n  kick <id>           Desconecta un cliente\n  restart-when-idle   Reinicia cuando nadie esté conectado y nada corra (tras actualizar)\n  run                 Ejecuta el servidor (lo usa systemd)\n  version             Versión\n\nOpciones de setup: --user <cuenta> [--create] --bind <IP> --port <n> --password-stdin --open-firewall --yes',
+    'Usage: atelier-server <command>\n\n  setup               Set the service up (with sudo): account, address, port and password\n  status              State: remote access, fingerprint, connected clients, devices\n  password            Change the password (devices sign in again)\n  config              Show or change: --bind <IP> --port <n> --enable --disable\n  devices             Devices that may connect\n  revoke <id>         Remove a device\n  kick <id>           Disconnect a client\n  restart-when-idle   Restart once nobody is connected and nothing runs (after an update)\n  run                 Run the server (systemd uses it)\n  version             Version\n\nSetup options: --user <account> [--create] --bind <IP> --port <n> --password-stdin --open-firewall --yes',
+  ],
+  'server.usage': [
+    'Comando u opción desconocida: {0}. Mira atelier-server help.',
+    'Unknown command or option: {0}. See atelier-server help.',
+  ],
+  'server.notRunning': [
+    'El servidor de Atelier no está corriendo. Arráncalo con «sudo systemctl start atelier-server» (o configúralo: «sudo atelier-server setup»).',
+    'The Atelier server isn\'t running. Start it with "sudo systemctl start atelier-server" (or set it up: "sudo atelier-server setup").',
+  ],
+  'server.denied': [
+    'Sin permiso: ejecútalo como la cuenta del servidor o con sudo.',
+    "Permission denied: run it as the server's account or with sudo.",
+  ],
+  'server.status.title': [
+    'Servidor de Atelier {0} · corriendo (pid {1}) como {2}',
+    'Atelier server {0} · running (pid {1}) as {2}',
+  ],
+  'server.status.data': ['Datos: {0}', 'Data: {0}'],
+  'server.status.listening': ['Acceso remoto: escuchando en {0}', 'Remote access: listening on {0}'],
+  'server.status.noPassword': [
+    'Acceso remoto: apagado (sin contraseña: «atelier-server password»)',
+    'Remote access: off (no password yet: "atelier-server password")',
+  ],
+  'server.status.disabled': [
+    'Acceso remoto: apagado («atelier-server config --enable»)',
+    'Remote access: off ("atelier-server config --enable")',
+  ],
+  'server.status.error': [
+    'Acceso remoto: no puede escuchar en {0} ({1}); lo reintenta',
+    "Remote access: can't listen on {0} ({1}); trying again",
+  ],
+  'server.status.fingerprint': ['Huella: {0}', 'Fingerprint: {0}'],
+  'server.status.short': [
+    'Corta: {0} (compárala con la que muestra el cliente)',
+    'Short: {0} (compare it with the one the client shows)',
+  ],
+  'server.status.clients': ['Conectados ({0}):', 'Connected ({0}):'],
+  'server.status.devices': ['Dispositivos ({0}):', 'Devices ({0}):'],
+  'server.status.none': ['  ninguno', '  none'],
+  'server.status.terminals': ['Terminales corriendo: {0}', 'Terminals running: {0}'],
+  'server.status.restartPending': [
+    'Reinicio pendiente: cuando nadie esté conectado y nada corra',
+    'Restart pending: once nobody is connected and nothing runs',
+  ],
+  'server.password.prompt': [
+    'Nueva contraseña (al menos {0} caracteres): ',
+    'New password (at least {0} characters): ',
+  ],
+  'server.password.again': ['Otra vez: ', 'Again: '],
+  'server.password.mismatch': ['Las contraseñas no coinciden.', "The passwords don't match."],
+  'server.password.short': [
+    'Demasiado corta: al menos {0} caracteres.',
+    'Too short: at least {0} characters.',
+  ],
+  'server.password.set': [
+    'Contraseña guardada. Los dispositivos que ya habían entrado deben iniciar sesión de nuevo.',
+    'Password set. Devices that signed in before must sign in again.',
+  ],
+  'server.password.noTty': [
+    'No hay terminal para pedir la contraseña: usa --password-stdin.',
+    'No terminal to ask for the password: use --password-stdin.',
+  ],
+  'server.saved': ['Guardado.', 'Saved.'],
+  'server.err.badBind': ['No es una dirección IP: {0}', 'Not an IP address: {0}'],
+  'server.err.badPort': ['No es un puerto (1-65535): {0}', 'Not a port (1-65535): {0}'],
+  'server.err.unknownId': [
+    'No hay un dispositivo ni un cliente con id {0}.',
+    'No device or client with id {0}.',
+  ],
+  'server.err.failed': [
+    'El servidor no pudo hacerlo (mira «journalctl -u atelier-server»).',
+    'The server couldn\'t do it (see "journalctl -u atelier-server").',
+  ],
+  'server.revoked': [
+    'Dispositivo {0} quitado: tendrá que entrar con la contraseña.',
+    'Device {0} revoked: it must sign in with the password again.',
+  ],
+  'server.kicked': ['Cliente {0} desconectado.', 'Client {0} disconnected.'],
+  'server.restartQueued': [
+    'El servidor se reiniciará cuando nadie esté conectado y nada corra en sus terminales.',
+    'The server will restart once nobody is connected and nothing runs in its terminals.',
+  ],
+  'server.setup.needRoot': [
+    'La configuración cambia el sistema: ejecútala con sudo.',
+    'Setup changes the system: run it with sudo.',
+  ],
+  'server.setup.noSystemd': [
+    'Este sistema no usa systemd: arranca el servidor a mano con «atelier-server run».',
+    'This system doesn\'t run systemd: start the server by hand with "atelier-server run".',
+  ],
+  'server.setup.noUnit': [
+    'El servicio atelier-server no está instalado: instala primero el .deb de Atelier.',
+    "The atelier-server service isn't installed: install Atelier's .deb first.",
+  ],
+  'server.setup.accounts': [
+    '¿Qué cuenta ejecuta Atelier? Sus proyectos, terminales y sesiones de Claude viven en su carpeta personal.',
+    'Which account runs Atelier? Its projects, terminals and Claude sessions live in its home.',
+  ],
+  'server.setup.accountNew': [
+    'una cuenta nueva (con su propia carpeta personal)',
+    'a new account (with its own home)',
+  ],
+  'server.setup.choice': ['Opción [{0}]: ', 'Choice [{0}]: '],
+  'server.setup.newName': ['Nombre de la cuenta nueva: ', 'Name of the new account: '],
+  'server.setup.badName': [
+    'No es un nombre de cuenta válido: {0} (minúsculas, dígitos, - y _; empieza con letra)',
+    'Not a valid account name: {0} (lowercase letters, digits, - and _; starts with a letter)',
+  ],
+  'server.setup.refusedRoot': [
+    '{0} no puede ejecutar Atelier: es root.',
+    "{0} can't run Atelier: it is root.",
+  ],
+  'server.setup.refusedSystem': [
+    '{0} no puede ejecutar Atelier: es una cuenta del sistema (UID {1}).',
+    "{0} can't run Atelier: it is a system account (UID {1}).",
+  ],
+  'server.setup.refusedHome': [
+    '{0} no puede ejecutar Atelier: su carpeta personal {1} no existe.',
+    "{0} can't run Atelier: its home {1} doesn't exist.",
+  ],
+  'server.setup.refusedShell': [
+    '{0} no puede ejecutar Atelier: no tiene un shell de inicio de sesión ({1}).',
+    "{0} can't run Atelier: it has no login shell ({1}).",
+  ],
+  'server.setup.missing': [
+    'La cuenta {0} no existe (usa --create para crearla).',
+    "The account {0} doesn't exist (use --create to make it).",
+  ],
+  'server.setup.creating': ['Creando la cuenta {0}…', 'Creating the account {0}…'],
+  'server.setup.previous': [
+    'Antes el servidor corría como {0}; sus datos siguen en {1}.',
+    'The server ran as {0} before; its data stays in {1}.',
+  ],
+  'server.setup.starting': ['Arrancando el servicio como {0}…', 'Starting the service as {0}…'],
+  'server.setup.noStart': [
+    'El servicio no arrancó: mira «journalctl -u atelier-server».',
+    'The service didn\'t start: see "journalctl -u atelier-server".',
+  ],
+  'server.setup.addresses': ['¿Dónde debe escuchar?', 'Where should it listen?'],
+  'server.setup.addrTailscale': ['Tailscale ({0}) — recomendado', 'Tailscale ({0}) — recommended'],
+  'server.setup.addrLan': ['Red local ({0}, {1})', 'Local network ({0}, {1})'],
+  'server.setup.addrAll': [
+    'Todas las redes (0.0.0.0) — solo detrás de un firewall',
+    'Every network (0.0.0.0) — only behind a firewall',
+  ],
+  'server.setup.addrLoopback': [
+    'Solo esta máquina (127.0.0.1), para tailscale serve o un túnel SSH',
+    'Only this machine (127.0.0.1), for tailscale serve or an SSH tunnel',
+  ],
+  'server.setup.keepPassword': [
+    'Ya hay una contraseña. ¿Cambiarla? [s/N] ',
+    'A password is already set. Change it? [y/N] ',
+  ],
+  'server.setup.missingOption': [
+    'Falta {0}: sin terminal (o con --yes) setup no puede preguntarlo. Mira atelier-server help.',
+    "Missing {0}: without a terminal (or with --yes) setup can't ask for it. See atelier-server help.",
+  ],
+  'server.setup.port': ['Puerto [{0}]: ', 'Port [{0}]: '],
+  'server.setup.firewall': [
+    'ufw está activo: ¿permitir el puerto TCP {0}? [s/N] ',
+    'ufw is active: allow TCP port {0}? [y/N] ',
+  ],
+  'server.setup.firewallDone': ['ufw: puerto {0}/tcp permitido.', 'ufw: port {0}/tcp allowed.'],
+  'server.setup.done': ['El servidor de Atelier corre como {0}.', 'The Atelier server is running as {0}.'],
+  'server.setup.connect': [
+    'Conéctate desde Atelier: el chip de equipo de la barra de título → Conectar → {0}',
+    'Connect from Atelier: the host chip in the title bar → Connect → {0}',
+  ],
+  'server.setup.compare': [
+    'Cuando lo pida, compara esta huella: {0}',
+    'When it asks, compare this fingerprint: {0}',
+  ],
+  'server.setup.claude': [
+    'Para usar Claude Code ahí, instálalo e inicia sesión como {0} (en una terminal de Atelier: claude).',
+    'To use Claude Code there, install it and sign in as {0} (in an Atelier terminal: claude).',
+  ],
 } as const satisfies Record<string, readonly [string, string]>;
 
 export type StringKey = keyof typeof STRINGS;

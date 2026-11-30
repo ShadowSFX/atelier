@@ -7,7 +7,8 @@ Atelier terminal talk only to the sessions of their own project (the "hub").
 Atelier is a **host** (`src/host`: terminals, workspace, Claude hub, library, files, each terminal's browser) and
 **views** of it: this computer's window, and windows of other computers connected through remote access (ADR
 `docs/adr/0001-host-client.md`). The host keeps running in the tray when the window closes (if the user chose so),
-and a window can show another computer's host and come back to its own.
+and a window can show another computer's host and come back to its own. On Linux the host also runs without a
+desktop, as a systemd service of one account (`atelier-server`, `src/server`, ADR `docs/adr/0002-linux-server.md`).
 
 ## Commands
 - Dev: `npm run dev` (electron-vite, renderer HMR).
@@ -20,6 +21,11 @@ and a window can show another computer's host and come back to its own.
   tests/e2e/packaged.spec.ts` (drives the packaged app from outside: its fuses refuse a main-process debugger).
 - E2E inherit the environment: run them without `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` (launch.spec checks it) and,
   inside an Atelier terminal, without `ATELIER_HUB`/`ATELIER_TOKEN` in manual probes (they would reach the real one).
+- Linux server check (the .deb must be built on Linux: node-pty compiles there): build it on the owner's homelab
+  (`ssh relic@debian`, see memory), `sudo apt install ./Atelier-x-amd64.deb`, `sudo atelier-server setup --user <test
+  account> --create --bind <ip> --password-stdin --yes`, then `ATELIER_SERVER_ADDRESS=<ip>:47600
+  ATELIER_SERVER_PASSWORD=… ATELIER_SERVER_SSH=relic@debian npx playwright test tests/e2e/server.spec.ts`. Clean up
+  everything afterwards (purge the package, `userdel -r` the test account, the drop-in).
 - Packages: `npm run dist` / `dist:win` / `dist:linux` — the owner's call, not Claude's. Release: push tag `vX.Y.Z`
   (`.github/workflows/release.yml` publishes `Atelier.exe` + `Atelier.exe.sha256` + AppImage + deb + latest-linux.yml).
 - Windows ships as ONE portable `Atelier.exe` (no installer). Its stub unpacks the app to %TEMP% on every launch
@@ -38,10 +44,17 @@ and a window can show another computer's host and come back to its own.
   `Screen` per terminal, views attach with a sequence number, OSC 133/7 effects, Claude resume, notify intents,
   snapshots; several views, size set by the one that types), `workspace/WorkspaceService` (the workspace, changed by
   operations), `hub/` (HubServer + Delivery), `claude/`, `library/` (`LibraryHost`: library + moves), `fs/`
-  (folders of the host, uploads), `browser/` (one Chromium per terminal over CDP), `remote/` (TLS server, password
-  + device tokens), `shell/`, `stats/`, `store/`.
-- `src/main` — the Electron shell, composed in `index.ts`: window, tray + login item (`background.ts`), host lock
-  (`hostLock.ts`), install, notifier, clipboard, updater, `HostRouter` (host channels → this host or the remote one),
+  (folders of the host, uploads), `browser/` (one Chromium per terminal over `--remote-debugging-pipe`; `CdpMux`
+  shares the pipe with the terminal's Claude session at a secret loopback address), `remote/` (TLS server, password +
+  device tokens; `compose.ts` starts it for both shells), `hostLock.ts` (one host per OS user), `shell/`, `stats/`,
+  `store/`.
+- `src/server` — the Linux server (`atelier-server`, Node only like `src/host`; entry `out/main/server.js` run with
+  `ELECTRON_RUN_AS_NODE=1`): `run.ts` (the host without a window, the login shell's PATH, stops in order on SIGTERM,
+  `restart-when-idle`), `admin.ts` (its command line's socket `/run/atelier-server/admin.sock`, 0600 in a 0700
+  folder), `cli.ts` (status, password, config, devices, revoke, kick), `setup.ts` (`sudo atelier-server setup`:
+  account, drop-in, linger, address, password). Packaged pieces: `resources/server` (wrapper, unit, PAM file) and
+  `resources/deb` (electron-builder's maintainer scripts + the server's; LF only, a test checks them).
+- `src/main` — the Electron shell, composed in `index.ts`: window, tray + login item (`background.ts`), install, notifier, clipboard, updater, `HostRouter` (host channels → this host or the remote one),
   `remote/` (client: connection, saved hosts, local notices while remote, uploads).
 - `src/agent` — run by Claude Code with `ELECTRON_RUN_AS_NODE=1` (Atelier's exe acts as node): `mcp.ts` (atelier_*
   tools), `hook.ts` (session state), `browser.ts` (atelier-browser: chrome-devtools-mcp on the terminal's browser).
@@ -59,7 +72,10 @@ and a window can show another computer's host and come back to its own.
 - Terminals are attached (`term:attach`): reloading the window or switching host never kills shells. Every way out
   of the process stops the shells one at a time (`will-quit`).
 - Remote access: off by default, loopback by default; remote views may call `HostInvoke` only; admin is local only.
-  Never trust a loopback address as local (tunnels). Throwaway profiles (`ATELIER_USER_DATA`) never update, never
+  Never trust a loopback address as local (tunnels). The Linux server is administered only through its local socket
+  (`atelier-server …`), never over the network; it never runs as root, and its unit starts only once setup wrote the
+  account's drop-in. A terminal's browser has no debugging port: other processes on the machine (other accounts) can't
+  drive it; its Claude session gets a per-terminal secret address. Throwaway profiles (`ATELIER_USER_DATA`) never update, never
   register login items, and expose `globalThis.__atelierHost` for tests.
 - **Terminals are opened once and never re-mounted.** Their host element moves between a pane body and the
   off-screen parking area (`registry.attachTerminal/releaseTerminal`); showing one refits, clears the glyph atlas and

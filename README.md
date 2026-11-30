@@ -78,6 +78,25 @@ terminal usa ese mismo navegador (herramientas `atelier-browser`, chrome-devtool
 - **Instalar en este equipo** copia el Atelier.exe portable a `%LOCALAPPDATA%\Programs\Atelier` (con sus datos y
   un acceso en el menú Inicio). Sigue siendo el mismo exe que se actualiza solo.
 
+### Servidor Linux sin escritorio
+
+Atelier puede correr como servicio en un Debian/Ubuntu sin interfaz gráfica, para una cuenta, y lo usas desde
+Atelier en tus otros equipos.
+
+1. Instala el .deb: `sudo apt install ./Atelier-x.y.z-amd64.deb` (trae Chromium para el navegador de cada terminal).
+2. `sudo atelier-server setup`: elige la cuenta que ejecuta Atelier (una existente, o una nueva con su propia carpeta
+   personal), dónde escucha (tu IP de Tailscale primero), el puerto (47600) y la contraseña. Arranca con el sistema,
+   sin que nadie inicie sesión.
+3. Desde Atelier en otro equipo: chip de la barra de título → *Conectar a otro Atelier…* → la dirección que muestra
+   setup, y compara la huella.
+
+En el servidor: `atelier-server status` (huella, conectados, dispositivos), `atelier-server password`,
+`atelier-server config --bind <IP> --port <n>`, `atelier-server revoke <id>`, `atelier-server kick <id>` (como esa
+cuenta o con sudo), `journalctl -u atelier-server` para el registro. Al actualizar el .deb, el servidor se reinicia
+solo cuando nadie está conectado y nada corre en sus terminales. Para usar Claude Code ahí, instálalo e inicia sesión
+como esa cuenta (en una terminal de Atelier). `sudo apt purge atelier` lo quita; los datos de la cuenta
+(`~/.config/Atelier`) se quedan.
+
 ### Atajos
 
 | | |
@@ -120,6 +139,11 @@ are turned off inside Atelier. Nothing global is changed: the configuration is p
   live; that terminal's Claude drives the same browser (`atelier-browser` tools).
 - **Background and install**: keep running in the tray when closed, start at sign-in, and install the portable exe to
   `%LOCALAPPDATA%\Programs\Atelier`.
+- **A Linux server without a desktop**: `sudo apt install ./Atelier-x.y.z-amd64.deb`, then `sudo atelier-server
+  setup` (the account that runs Atelier, existing or new with its own home; the address, Tailscale first; the port;
+  the password). It starts at boot. On the server: `atelier-server status | password | config | devices | revoke |
+  kick`, logs with `journalctl -u atelier-server`. Updating the .deb restarts it only once nobody is connected and
+  nothing runs in its terminals.
 
 ## Build
 

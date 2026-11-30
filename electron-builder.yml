@@ -74,9 +74,18 @@ linux:
   maintainer: ShadowSFX
   synopsis: Project-based terminal workspace
   artifactName: Atelier-${version}-${arch}.${ext}
+  # The Linux server (atelier-server, src/server): its command, systemd unit and PAM session.
+  extraResources:
+    - from: resources/server
+      to: server
 
 deb:
   depends: [libnss3, libgtk-3-0, libxss1, libasound2t64 | libasound2]
+  # Each terminal's browser (headless on a server); apt installs it unless told not to.
+  recommends: [chromium | chromium-browser | google-chrome-stable]
+  # electron-builder's own scripts (its templates) plus the server's unit, PAM file and command.
+  afterInstall: resources/deb/after-install.sh
+  afterRemove: resources/deb/after-remove.sh
 
 publish:
   provider: github

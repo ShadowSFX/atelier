@@ -1,0 +1,6 @@
+# Atelier server (atelier-server.service, PAMName=atelier-server): the session of the account it runs as (limits,
+# umask). Nothing authenticates here: remote access has its own password and device tokens. pam_systemd is left out
+# on purpose: it would move the service into a login session (out of its unit: no journal, no stop). Its
+# /run/user/<uid> comes from lingering instead (setup turns it on; the drop-in points XDG_RUNTIME_DIR there).
+@include common-account
+@include common-session-noninteractive

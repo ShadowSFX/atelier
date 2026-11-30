@@ -1,0 +1,4 @@
+#!/bin/sh
+# atelier-server: Atelier on a Linux machine without a desktop ("atelier-server help").
+# Atelier's own executable runs the server as node: no display is needed.
+ELECTRON_RUN_AS_NODE=1 exec /opt/Atelier/atelier /opt/Atelier/resources/app.asar/out/main/server.js "$@"

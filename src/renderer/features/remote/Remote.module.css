@@ -41,6 +41,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A Linux server (atelier-server): the name stays the point, the glyph says what kind of computer it is. */
+.chipIcon {
+  flex: none;
+  margin-right: -3px;
+  color: var(--fg-2);
+}
 .dot {
   flex: none;
   width: 7px;
