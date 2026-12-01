@@ -113,8 +113,9 @@ export class FsService {
       throw new Error('file too large');
     if (this.uploads.size >= UPLOAD_MAX_OPEN) throw new Error('too many uploads');
     // Its own folder per upload: the original name stays (a script finds it by name), nothing collides.
+    // The sender may be another OS: both separators end the folder part, whatever this host uses.
     const safe =
-      [...basename(name)]
+      [...(name.split(/[\\/]/).pop() ?? '')]
         .map((c) => (c.charCodeAt(0) < 32 || '<>:"/\\|?*'.includes(c) ? '_' : c))
         .join('')
         .replace(/[. ]+$/, '')

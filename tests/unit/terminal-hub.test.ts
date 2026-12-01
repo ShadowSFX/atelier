@@ -136,10 +136,12 @@ describe('TerminalHub', () => {
     const { hub, ptys, events, delivery } = setup({ claudeState: 'idle' });
     await hub.attach(req());
     await tick();
-    ptys.out('t1', '\x1b]7;file://' + (await import('node:os')).hostname() + '/C:/work/api\x07');
+    const win = process.platform === 'win32';
+    const reported = win ? '/C:/work/api' : '/work/api';
+    ptys.out('t1', '\x1b]7;file://' + (await import('node:os')).hostname() + reported + '\x07');
     ptys.out('t1', '\x1b]133;A\x07');
     await hub.text('t1', 1); // parsed
-    expect(events.find(([c]) => c === 'terminal:cwd')?.[1]).toEqual(['t1', 'C:\\work\\api']);
+    expect(events.find(([c]) => c === 'terminal:cwd')?.[1]).toEqual(['t1', win ? 'C:\\work\\api' : '/work/api']);
     expect(delivery.shellPrompt).toHaveBeenCalledWith('t1');
     expect(events.some(([c, a]) => c === 'claude:ended' && a[0] === 't1')).toBe(true);
   });
