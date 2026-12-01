@@ -23,6 +23,8 @@ export interface HostInfo {
   platform: string;
   home: string;
   version: string;
+  /** A Linux server without a desktop (atelier-server): it is administered with its command line. */
+  server?: boolean;
 }
 
 export type RemoteAuth =

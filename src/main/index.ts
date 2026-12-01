@@ -11,11 +11,11 @@ import { HOST_EVENTS, type PtyFrame } from '@shared/ipc';
 import { resolveLang } from '@shared/i18n';
 import { parseSettings, type Settings } from '@shared/settings';
 import { HostCore } from '../host/HostCore';
-import { RemoteServer } from '../host/remote/RemoteServer';
+import { hostInfoFor, startRemote } from '../host/remote/compose';
 import { JsonStore } from '../host/store/JsonStore';
 import { applyLoginItem, BACKGROUND_ARG, BackgroundTray } from './background';
 import { ClipboardService } from './clipboard';
-import { acquireHostLock, forwardToHost, hostLockPath, type Forwarded } from './hostLock';
+import { acquireHostLock, forwardToHost, hostLockPath, type Forwarded } from '../host/hostLock';
 import { installCopy, installState, launchInstalled } from './install';
 import { openFirewall } from './firewall';
 import { HostRouter } from './HostRouter';
@@ -181,28 +181,19 @@ async function main(): Promise<void> {
   router.useConnection(connection);
 
   // ───────────── Remote access to this host ─────────────
-  const remote = new RemoteServer({
+  /** Remote clients now (this host's figures are sampled while one looks). */
+  let remoteClients = 0;
+  const remote = await startRemote({
     host,
     dir: join(userData, 'remote'),
-    hostInfo: () => ({
-      name: hostname(),
-      hostname: hostname(),
-      platform: process.platform,
-      home: homedir(),
-      version: app.getVersion(),
-    }),
-    changed: () => {
-      send(win, 'remote:changed', remote.status());
+    hostInfo: () => hostInfoFor(app.getVersion()),
+    changed: (r) => {
+      const status = r.status();
+      remoteClients = status.clients.length;
+      send(win, 'remote:changed', status);
       visibility();
     },
   });
-  // End-to-end and packaged checks (a throwaway profile only) turn it on with a known password.
-  const testListen = process.env.ATELIER_USER_DATA ? process.env.ATELIER_REMOTE_LISTEN : undefined;
-  if (testListen && process.env.ATELIER_REMOTE_PASSWORD) {
-    const [bind, port] = testListen.split(/:(?=\d+$)/);
-    await remote.setPassword(process.env.ATELIER_REMOTE_PASSWORD);
-    await remote.configure({ enabled: true, bind: bind || '127.0.0.1', port: Number(port) || 0 });
-  } else await remote.start();
   const updater = startUpdater((s) => send(win, 'update:status', s));
 
   // ───────────── Window, tray ─────────────
@@ -251,8 +242,7 @@ async function main(): Promise<void> {
   // This host's figures are sampled while someone looks: its own window (showing it), or a remote client.
   function visibility(): void {
     host.stats.setActive(
-      (!!win && win.isVisible() && !win.isMinimized() && (router?.isLocal() ?? true)) ||
-        remote.status().clients.length > 0,
+      (!!win && win.isVisible() && !win.isMinimized() && (router?.isLocal() ?? true)) || remoteClients > 0,
     );
   }
   win.on('show', visibility);

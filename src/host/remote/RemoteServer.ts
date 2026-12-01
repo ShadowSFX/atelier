@@ -78,6 +78,7 @@ export class RemoteServer {
   private cert: HostCert | null = null;
   private error: string | null = null;
   private pinger: NodeJS.Timeout | null = null;
+  private retry: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly deps: {
@@ -87,6 +88,8 @@ export class RemoteServer {
       /** Status changed (clients, devices, listening): the settings page shows it. */
       changed: () => void;
       now?: () => number;
+      /** While it can't listen (its address isn't up yet, the port is taken), try again this often. */
+      retryMs?: number;
     },
   ) {
     const now = deps.now ?? Date.now;
@@ -214,6 +217,10 @@ export class RemoteServer {
       this.error = err instanceof Error ? err.message : String(err);
       log.warn('remote access could not listen', err);
       this.close();
+      if (this.deps.retryMs) {
+        this.retry = setTimeout(() => void this.restart(), this.deps.retryMs);
+        this.retry.unref?.();
+      }
     }
     this.deps.changed();
   }
@@ -225,6 +232,8 @@ export class RemoteServer {
   }
 
   private close(): void {
+    if (this.retry) clearTimeout(this.retry);
+    this.retry = null;
     if (this.pinger) clearInterval(this.pinger);
     this.pinger = null;
     for (const c of [...this.clients.values()]) this.drop(c, 1001, 'host stopped');

@@ -1,5 +1,5 @@
 import type { MouseEvent } from 'react';
-import { ArrowExit20Regular, PlugConnected20Regular } from '@fluentui/react-icons';
+import { ArrowExit20Regular, PlugConnected20Regular, Server16Regular } from '@fluentui/react-icons';
 import { cx } from '../../components/Button';
 import { openMenu, useT, type MenuEntry } from '../../state/app';
 import { connectTo, disconnectRemote, openConnect, useRemote } from '../../state/remote';
@@ -15,6 +15,13 @@ export function HostChip() {
   const hosts = useRemote((r) => r.hosts);
   const remote = conn.state !== 'local';
   const name = remote ? conn.host.name : t('host.local');
+  /** A Linux server without a desktop (atelier-server), not another person's computer. */
+  const server = conn.state === 'connected' && conn.info.server === true;
+  const label = !remote
+    ? t('host.chipLocal')
+    : server
+      ? t('host.chipServer', name)
+      : t('host.chipRemote', name);
   const dot =
     conn.state === 'connected'
       ? s.dotOnline
@@ -56,11 +63,12 @@ export function HostChip() {
     <button
       type="button"
       className={cx(s.chip, remote && s.chipRemote)}
-      title={remote ? t('host.chipRemote', name) : t('host.chipLocal')}
-      aria-label={remote ? t('host.chipRemote', name) : t('host.chipLocal')}
+      title={label}
+      aria-label={label}
       onClick={open}
     >
       <span className={cx(s.dot, dot)} aria-hidden="true" />
+      {server && <Server16Regular className={s.chipIcon} aria-hidden="true" />}
       <span className={s.chipName}>{name}</span>
     </button>
   );

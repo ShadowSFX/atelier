@@ -1,0 +1,32 @@
+# Atelier server: the host (projects, terminals, Claude sessions, each terminal's browser) of one account, reached
+# from Atelier on other computers. Installed by Atelier's .deb; "sudo atelier-server setup" picks the account
+# (a drop-in with User=), the address and the password, then enables it.
+[Unit]
+Description=Atelier server
+Documentation=https://github.com/ShadowSFX/atelier
+After=network-online.target
+Wants=network-online.target
+# Never as root: it starts only once setup has chosen the account.
+ConditionPathExists=/etc/systemd/system/atelier-server.service.d/account.conf
+
+[Service]
+Type=simple
+# The account's session settings (limits, umask). XDG_RUNTIME_DIR and the user manager it lingers with are in the
+# drop-in setup writes (they need its uid).
+PAMName=atelier-server
+WorkingDirectory=~
+Environment=ELECTRON_RUN_AS_NODE=1
+# The command line's socket: /run/atelier-server/admin.sock, in a folder only the account can enter.
+RuntimeDirectory=atelier-server
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/atelier-server run
+# The server stops its shells one at a time on SIGTERM; whatever is left after that is killed.
+KillMode=mixed
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=3
+# 4: Atelier already runs for this account (the desktop app); 75 (restart-when-idle) is restarted.
+RestartPreventExitStatus=4
+
+[Install]
+WantedBy=multi-user.target

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../src/main/log', () => ({ log: { warn() {}, error() {}, info() {} } }));
+vi.mock('../../src/host/log', () => ({ log: { warn() {}, error() {}, info() {} } }));
 process.env.ATELIER_USER_DATA = 'host-lock-test-' + process.pid;
-const { acquireHostLock, forwardToHost, hostLockPath } = await import('../../src/main/hostLock');
+const { acquireHostLock, forwardToHost, hostLockPath } = await import('../../src/host/hostLock');
 
 describe('host lock', () => {
   it('lets one host hold it, forwards later starts to it, and frees it', async () => {

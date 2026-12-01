@@ -10,3 +10,4 @@ spikes/
 .DS_Store
 *.tsbuildinfo
 Atelier.data/
+.server-dev/

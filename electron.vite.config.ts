@@ -18,6 +18,8 @@ export default defineConfig({
           'agent-hook': resolve(__dirname, 'src/agent/hook.ts'),
           'agent-status': resolve(__dirname, 'src/agent/statusLine.ts'),
           'agent-browser': resolve(__dirname, 'src/agent/browser.ts'),
+          // The Linux server (atelier-server): the host without a window, also run as node.
+          server: resolve(__dirname, 'src/server/index.ts'),
         },
       },
     },
