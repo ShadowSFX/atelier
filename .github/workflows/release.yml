@@ -15,7 +15,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        # Linux on a fixed, older image: node-pty is compiled here and needs the glibc it was built against (ubuntu
+        # 26.04's 2.42 made pty.node refuse to load on Debian 13). Electron itself needs only glibc 2.25.
+        os: [windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -32,6 +34,15 @@ jobs:
           npm version "$v" --no-git-tag-version --allow-same-version
 
       - run: npm ci
+
+      # The .deb/AppImage must load on Debian 12 (glibc 2.36) and later: refuse a node-pty that asks for more.
+      - name: node-pty runs on older glibc
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          max=$(objdump -T node_modules/node-pty/build/Release/pty.node | grep -oE 'GLIBC_2\.[0-9]+' | sort -Vu | tail -1)
+          echo "pty.node needs $max"
+          [ "$(printf '%s\nGLIBC_2.36\n' "$max" | sort -V | tail -1)" = GLIBC_2.36 ] || { echo "pty.node needs $max (> 2.36)"; exit 1; }
       - run: npm run typecheck
       - run: npm test
 
