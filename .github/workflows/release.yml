@@ -29,12 +29,13 @@ jobs:
         shell: bash
         run: |
           tag="$GITHUB_REF_NAME"
-          # A run on a tag whose release is already there (published) uploads into it again.
-          id=$(gh api "repos/$GH_REPO/releases/tags/$tag" --jq .id 2>/dev/null || true)
-          if [ -z "$id" ]; then
+          # A run on a tag whose release is already there (published) uploads into it again. Decided by the exit
+          # status: on a 404 gh still prints the error's JSON on stdout.
+          if ! id=$(gh api "repos/$GH_REPO/releases/tags/$tag" --jq .id 2>/dev/null); then
             id=$(gh api --method POST "repos/$GH_REPO/releases" -f tag_name="$tag" -f name="${tag#v}" -f body="" \
               -F draft=true --jq .id)
           fi
+          [[ "$id" =~ ^[0-9]+$ ]] || { echo "no release id (got: $id)"; exit 1; }
           echo "release $tag: id $id"
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
