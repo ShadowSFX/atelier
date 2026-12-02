@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { ConnectDialog } from './features/remote/ConnectDialog';
 import { ConnectionBar } from './features/remote/ConnectionBar';
 import { FolderPicker } from './features/files/FolderPicker';
+import { ConflictDialog } from './features/explorer/ConflictDialog';
+import { ExplorerPanel } from './features/explorer/ExplorerPanel';
 import { cx } from './components/Button';
 import { ContextMenu } from './components/ContextMenu';
 import { DialogHost, Toasts } from './components/Overlays';
@@ -17,6 +19,7 @@ import { StatusBar } from './features/statusbar/StatusBar';
 import { TitleBar } from './features/titlebar/TitleBar';
 import { api } from './lib/api';
 import { saveSettings, useApp } from './state/app';
+import { initExplorer, toggleExplorer } from './state/explorer';
 import { toggleLibrary, useLibraryView } from './state/library';
 import { closeApp } from './state/quit';
 import {
@@ -52,6 +55,7 @@ const SHORTCUTS: Record<Shortcut, () => void> = {
   settings: () => useApp.setState({ settingsOpen: true }),
   'add-project': () => void pickAndAddProject(),
   library: toggleLibrary,
+  explorer: () => toggleExplorer(),
 };
 
 /** Wires main-process events and store reactions that are not tied to one component. */
@@ -86,6 +90,7 @@ function useAppEffects(): void {
         if (st.settings !== prev.settings) {
           applySettingsToAll();
           document.documentElement.style.setProperty('--sidebar-width', `${st.settings.sidebarWidth}px`);
+          document.documentElement.style.setProperty('--explorer-width', `${st.settings.explorerWidth}px`);
         }
         if (st.dark !== prev.dark || st.settings.colorScheme !== prev.settings.colorScheme) {
           applyThemeToAll();
@@ -105,6 +110,11 @@ function useAppEffects(): void {
       '--sidebar-width',
       `${useApp.getState().settings.sidebarWidth}px`,
     );
+    document.documentElement.style.setProperty(
+      '--explorer-width',
+      `${useApp.getState().settings.explorerWidth}px`,
+    );
+    offs.push(initExplorer());
     syncChrome();
     watchStats();
     return () => {
@@ -168,16 +178,49 @@ function SidebarSplitter() {
   );
 }
 
+/** The explorer's left edge: dragging it left widens the panel (saved in this computer's settings). */
+function ExplorerSplitter() {
+  const [active, setActive] = useState(false);
+  const clamp = (w: number) => Math.max(200, Math.min(640, w));
+  return (
+    <div
+      className={cx(s.splitter, active && s.splitterActive)}
+      role="separator"
+      aria-orientation="vertical"
+      onPointerDown={(e) => {
+        const start = e.clientX;
+        const width = useApp.getState().settings.explorerWidth;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setActive(true);
+        const move = (ev: PointerEvent) => {
+          document.documentElement.style.setProperty('--explorer-width', `${clamp(width - (ev.clientX - start))}px`);
+        };
+        const up = (ev: PointerEvent) => {
+          setActive(false);
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', up);
+          void saveSettings({ explorerWidth: clamp(width - (ev.clientX - start)) });
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+      }}
+    />
+  );
+}
+
 export function App() {
   useAppEffects();
   const library = useLibraryView((v) => v.open);
+  const explorer = useApp((a) => a.settings.explorerOpen) && !library;
   return (
     <div className={s.app}>
       <TitleBar />
-      <div className={s.body}>
+      <div className={cx(s.body, explorer && s.withExplorer)}>
         {library ? <LibraryNav /> : <Sidebar />}
         <SidebarSplitter />
         {library ? <LibraryView /> : <PaneGrid />}
+        {explorer && <ExplorerSplitter />}
+        {explorer && <ExplorerPanel />}
       </div>
       <StatusBar />
       <CommandPalette />
@@ -188,6 +231,7 @@ export function App() {
       <ConnectDialog />
       <ConnectionBar />
       <FolderPicker />
+      <ConflictDialog />
       <DialogHost />
       <ContextMenu />
       <Toasts />

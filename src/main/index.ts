@@ -5,8 +5,9 @@ import { homedir, hostname } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { BrowserWindow } from 'electron';
-import { app, dialog, MessageChannelMain, nativeTheme, shell } from 'electron';
+import { app, dialog, MessageChannelMain, nativeImage, nativeTheme, shell } from 'electron';
 import { QUIT_KILL_WAIT_MS } from '@shared/constants';
+import { hostBasename } from '@shared/files';
 import { HOST_EVENTS, type PtyFrame } from '@shared/ipc';
 import { resolveLang } from '@shared/i18n';
 import { parseSettings, type Settings } from '@shared/settings';
@@ -23,6 +24,8 @@ import { RemoteConnection } from './remote/connection';
 import { SavedHosts, viewOf } from './remote/hosts';
 import { LocalNotices } from './remote/localNotices';
 import { uploadFile } from './remote/upload';
+import { DRAG_MAX_BYTES, DragCache } from './transfers/dragOut';
+import { TransferManager } from './transfers/TransferManager';
 import { handle, send, setTrustedOrigin } from './ipc';
 import { log } from './log';
 import { Notifier, registerAppId } from './notifier';
@@ -167,7 +170,12 @@ async function main(): Promise<void> {
   connection = new RemoteConnection({
     hosts: savedHosts,
     appVersion: app.getVersion(),
-    switched: () => win?.webContents.reload(),
+    switched: () => {
+      // The transfers went through the old link: they stop (the window lists them as cancelled after the reload).
+      transfers.cancelAll('host-changed');
+      dragCache.clear();
+      win?.webContents.reload();
+    },
     stateChanged: (s) => {
       send(win, 'remote:connection', s);
       visibility();
@@ -179,6 +187,22 @@ async function main(): Promise<void> {
     pty: (f) => remotePort?.postMessage(f),
   });
   router.useConnection(connection);
+
+  // ───────────── Explorer transfers (this computer ↔ the window's host) ─────────────
+  const hostPlatform = () => connection.hostInfo()?.platform ?? process.platform;
+  const transfers = new TransferManager({
+    call: (channel, args) => Promise.resolve(router!.call(channel, args)) as never,
+    isLocal: () => router!.isLocal(),
+    hostPlatform,
+    // End-to-end tests (a throwaway profile only) fetch into a folder of their own.
+    downloadsDir: () =>
+      (process.env.ATELIER_USER_DATA && process.env.ATELIER_DOWNLOADS) || app.getPath('downloads'),
+    emit: (t) => send(win, 'files:transfer', t),
+  });
+  const dragCache = new DragCache(
+    (src, target, meta) => transfers.fetchQuiet(src, target, meta),
+    (path) => hostBasename(hostPlatform(), path),
+  );
 
   // ───────────── Remote access to this host ─────────────
   /** Remote clients now (this host's figures are sampled while one looks). */
@@ -290,6 +314,8 @@ async function main(): Promise<void> {
     quitting = true;
     settings.flushPending();
     remote.stop();
+    transfers.cancelAll();
+    dragCache.clear();
     const stopped = host.stop();
     notifier.closeAll();
     tray.hide();
@@ -410,6 +436,35 @@ async function main(): Promise<void> {
     for (const p of list) out.push(await uploadFile(client, p).catch(() => null));
     return out;
   });
+  handle('files:plan-download', (req) => transfers.planDownload(req?.paths, String(req?.folderName ?? '')));
+  handle('files:plan-upload', (req) => transfers.planUpload(req?.sources, String(req?.destDir ?? '')));
+  handle('files:start', (planId, choices) => transfers.start(String(planId), choices ?? {}));
+  handle('files:cancel', (id) => transfers.cancel(String(id)));
+  handle('files:clear', () => transfers.clearFinished());
+  handle('files:transfers', () => transfers.transfers());
+  handle('files:pick-upload', async (kind) => {
+    const r = await dialog.showOpenDialog(win!, {
+      properties: kind === 'folder' ? ['openDirectory', 'multiSelections'] : ['openFile', 'multiSelections'],
+    });
+    return r.canceled ? null : r.filePaths;
+  });
+  handle('files:show', (path) => {
+    if (typeof path === 'string' && existsSync(path)) shell.showItemInFolder(path);
+  });
+  const dragIcon = () =>
+    nativeImage.createFromPath(join(__dirname, '../../resources/icon.png')).resize({ width: 32, height: 32 });
+  handle('files:drag-out', (req) => {
+    if (!win || typeof req?.path !== 'string') return false;
+    // This computer's own file (or folder): dragged as it is.
+    const file = router!.isLocal() ? (existsSync(req.path) ? req.path : null) : dragCache.get(req);
+    if (!file) {
+      if (!router!.isLocal() && req.size <= DRAG_MAX_BYTES) void dragCache.prefetch(req);
+      return false;
+    }
+    win.webContents.startDrag({ file, icon: dragIcon() });
+    return true;
+  });
+  handle('files:prefetch', (req) => (router!.isLocal() ? false : dragCache.prefetch(req)));
   // The page asks once it listens (an event sent while it boots would be lost).
   handle('app:take-open', () => {
     const dir = pendingOpen;

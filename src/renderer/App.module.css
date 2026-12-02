@@ -11,6 +11,9 @@
   grid-template-columns: var(--sidebar-width, 272px) 6px minmax(0, 1fr);
   min-height: 0;
 }
+.withExplorer {
+  grid-template-columns: var(--sidebar-width, 272px) 6px minmax(0, 1fr) 6px var(--explorer-width, 300px);
+}
 .splitter {
   position: relative;
   cursor: col-resize;

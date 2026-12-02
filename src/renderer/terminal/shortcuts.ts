@@ -15,7 +15,8 @@ export type Shortcut =
   | 'prev-pane'
   | 'settings'
   | 'add-project'
-  | 'library';
+  | 'library'
+  | 'explorer';
 
 export function appShortcut(e: KeyboardEvent): Shortcut | null {
   const { ctrlKey: ctrl, shiftKey: shift, altKey: alt } = e;
@@ -33,6 +34,8 @@ export function appShortcut(e: KeyboardEvent): Shortcut | null {
         return 'add-project';
       case 'l':
         return 'library';
+      case 'e':
+        return 'explorer';
       case 'Tab':
         return 'prev-terminal';
     }

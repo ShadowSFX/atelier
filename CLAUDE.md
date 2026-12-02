@@ -44,7 +44,7 @@ desktop, as a systemd service of one account (`atelier-server`, `src/server`, AD
   `Screen` per terminal, views attach with a sequence number, OSC 133/7 effects, Claude resume, notify intents,
   snapshots; several views, size set by the one that types), `workspace/WorkspaceService` (the workspace, changed by
   operations), `hub/` (HubServer + Delivery), `claude/`, `library/` (`LibraryHost`: library + moves), `fs/`
-  (folders of the host, uploads), `browser/` (one Chromium per terminal over `--remote-debugging-pipe`; `CdpMux`
+  (folders and files of the host: picker, explorer list/rename/delete/walk/read, uploads), `browser/` (one Chromium per terminal over `--remote-debugging-pipe`; `CdpMux`
   shares the pipe with the terminal's Claude session at a secret loopback address), `remote/` (TLS server, password +
   device tokens; `compose.ts` starts it for both shells), `hostLock.ts` (one host per OS user), `shell/`, `stats/`,
   `store/`.
@@ -55,7 +55,9 @@ desktop, as a systemd service of one account (`atelier-server`, `src/server`, AD
   account, drop-in, linger, address, password). Packaged pieces: `resources/server` (wrapper, unit, PAM file) and
   `resources/deb` (electron-builder's maintainer scripts + the server's; LF only, a test checks them).
 - `src/main` — the Electron shell, composed in `index.ts`: window, tray + login item (`background.ts`), install, notifier, clipboard, updater, `HostRouter` (host channels → this host or the remote one),
-  `remote/` (client: connection, saved hosts, local notices while remote, uploads).
+  `remote/` (client: connection, saved hosts, local notices while remote, uploads), `transfers/`
+  (`TransferManager`: the explorer's downloads to Downloads/<project> and uploads into a host folder, through
+  `HostRouter`; `dragOut`: files fetched ahead to drag out of the window).
 - `src/agent` — run by Claude Code with `ELECTRON_RUN_AS_NODE=1` (Atelier's exe acts as node): `mcp.ts` (atelier_*
   tools), `hook.ts` (session state), `browser.ts` (atelier-browser: chrome-devtools-mcp on the terminal's browser).
 - `src/preload` — typed `window.atelier` API; the PTY MessagePort is handed to the page with window.postMessage.
@@ -93,6 +95,11 @@ desktop, as a systemd service of one account (`atelier-server`, `src/server`, AD
 - Native modules must not need a compiler: node-pty uses its N-API prebuilds on Windows (`npmRebuild: false`),
   Win32 calls (process tree, CF_HDROP clipboard) go through koffi.
 - npm 11 gates install scripts: new native deps must be added to `allowScripts` in package.json.
+- Explorer (right panel, Ctrl+Shift+E, `renderer/features/explorer`): transfers are a plan (names the destination
+  OS can't have → '_', case-only twins → " (1)" where it ignores case, conflicts, space) then a run in main, 1 MiB
+  base64 chunks, 4 in flight, byte for byte (line ends never touched). Half files are `*.atelier-part*` (listings
+  hide them; the host drops an abandoned one after `UPLOAD_IDLE_MS`). `fs:delete` refuses roots, home and open
+  projects' folders. Uploads into the terminal's uploads folder keep their 512 MiB limit; the explorer's have none.
 - Electron 45's `clipboard` is async (web-style `read()/readText()`).
 - Colors only through CSS variables in `styles/tokens.css` (RDMan's tokens); UI text only through `t()/useT()`.
 - Project library: main owns `library.json` (renderer sends `LibraryOp`s); an open tab is a workspace Project with its

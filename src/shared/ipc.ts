@@ -7,7 +7,18 @@ import type { MovePlan, MoveProgress } from './move';
 import type { ClaudeUsage } from './usage';
 import type { ClaudeSessionRef, Workspace } from './workspace';
 import type { WorkspaceOp } from './workspaceSync';
-import type { FsListing, FsRoot, MkdirResult } from './files';
+import type {
+  ConflictChoice,
+  DeleteResult,
+  FsListing,
+  FsRoot,
+  FsWalk,
+  MkdirResult,
+  RenameResult,
+  Transfer,
+  TransferPlan,
+  UploadDest,
+} from './files';
 import type { BrowserCommand, BrowserInput, BrowserOpen, BrowserTab } from './browser';
 import type {
   ConnectAnswer,
@@ -192,14 +203,35 @@ export interface HostInvoke {
   /** Where to start browsing the host's folders: home, desktop, drives. */
   'fs:roots': () => FsRoot[];
   /** A folder's subfolders (and files with `files`). */
-  'fs:list': (dir: string, opts?: { files?: boolean; hidden?: boolean; filter?: string }) => FsListing;
-  /** A new folder (a new project's) on the host. */
+  'fs:list': (
+    dir: string,
+    opts?: { files?: boolean; hidden?: boolean; filter?: string; details?: boolean },
+  ) => FsListing;
+  /** A new folder (a new project's, or the explorer's) on the host. */
   'fs:mkdir': (parent: string, name: string) => MkdirResult;
-  /** A file a remote window drops or pastes: written in chunks into the host's uploads folder. */
-  'upload:begin': (name: string, size: number) => { id: string; path: string };
-  'upload:chunk': (id: string, base64: string) => void;
+  /** The explorer: a new name in the same folder. */
+  'fs:rename': (path: string, name: string) => RenameResult;
+  /** The explorer: deletes for good (roots, home and open projects' folders are refused). */
+  'fs:delete': (paths: string[]) => DeleteResult[];
+  /** Whether each name is taken in a folder (conflicts before sending). */
+  'fs:exists': (dir: string, names: string[]) => boolean[];
+  /** A file, or a folder with everything under it (to fetch it). */
+  'fs:walk': (path: string) => FsWalk;
+  /** Part of a file (base64, at most 1 MiB); throws 'changed' when it isn't the file `expect` describes. */
+  'fs:read': (path: string, offset: number, length: number, expect?: { size: number; mtimeMs: number }) => string;
+  /** Bytes free on the disk of a folder (-1: unknown). */
+  'fs:free': (dir: string) => number;
+  /**
+   * A file a remote window drops or pastes (written in chunks into the host's uploads folder), or with `dest` one the
+   * explorer sends into a folder.
+   */
+  'upload:begin': (name: string, size: number, dest?: UploadDest) => { id: string; path: string };
+  /** With `offset`, the chunk goes there (several may be in flight). */
+  'upload:chunk': (id: string, base64: string, offset?: number) => void;
   /** Resolves to the file's path on the host. */
   'upload:end': (id: string) => string;
+  /** The sender gave up: what was written goes. */
+  'upload:abort': (id: string) => void;
 
   // ───────────── Each terminal's browser ─────────────
   /** Shows the terminal's browser in this view (started if needed); frames and tabs arrive on the terminal port. */
@@ -318,6 +350,34 @@ export interface ClientInvoke {
    * uploads folder when the window shows another computer. Folders can't be sent (null in their place).
    */
   'files:to-host': (paths: string[]) => (string | null)[];
+  /**
+   * Explorer: fetching files of the host into this computer's Downloads/<project> (a plan first: conflicts, space).
+   * Not offered when the window works on this computer.
+   */
+  'files:plan-download': (req: { paths: string[]; folderName: string }) => TransferPlan;
+  /** Explorer: sending files and folders of this computer into a folder of the host (copied when it is this one). */
+  'files:plan-upload': (req: { sources: string[]; destDir: string }) => TransferPlan;
+  /** Starts a planned transfer with the user's answer for each conflict (index → choice); null: no plan. */
+  'files:start': (planId: string, choices: Record<number, ConflictChoice>) => Transfer | null;
+  'files:cancel': (transferId: string) => void;
+  /** Hides finished transfers from the list. */
+  'files:clear': () => Transfer[];
+  /** The transfers of this window (after a reload). */
+  'files:transfers': () => Transfer[];
+  /** This computer's dialog for files or a folder to send (null: cancelled). */
+  'files:pick-upload': (kind: 'files' | 'folder') => string[] | null;
+  /** Shows a file of this computer in its folder (the system's file manager). */
+  'files:show': (path: string) => void;
+  /**
+   * Explorer: dragging an item out of the window. On this computer it is the item itself; from another one only a
+   * file already fetched (see files:prefetch) can be dragged: false when it isn't (yet).
+   */
+  'files:drag-out': (req: { path: string; size: number; mtimeMs: number }) => boolean;
+  /**
+   * Fetches a small file of the remote host ahead, so that dragging it out can start at once; resolves true once it
+   * is ready (false: too large, failed, or the window works on this computer).
+   */
+  'files:prefetch': (req: { path: string; size: number; mtimeMs: number }) => boolean;
   /** The folder Atelier was started with (`atelier <dir>`, Open with), once the window is ready for it. */
   'app:take-open': () => string | null;
   /** A desktop notification of this computer's terminals was clicked while remote: the terminal to show. */
@@ -342,9 +402,16 @@ export const HOST_INVOKE = {
   'fs:roots': true,
   'fs:list': true,
   'fs:mkdir': true,
+  'fs:rename': true,
+  'fs:delete': true,
+  'fs:exists': true,
+  'fs:walk': true,
+  'fs:read': true,
+  'fs:free': true,
   'upload:begin': true,
   'upload:chunk': true,
   'upload:end': true,
+  'upload:abort': true,
   'browser:open': true,
   'browser:close-view': true,
   'browser:command': true,
@@ -402,6 +469,16 @@ export const CLIENT_INVOKE = {
   'remote:forget': true,
   'app:take-activation': true,
   'files:to-host': true,
+  'files:plan-download': true,
+  'files:plan-upload': true,
+  'files:start': true,
+  'files:cancel': true,
+  'files:clear': true,
+  'files:transfers': true,
+  'files:pick-upload': true,
+  'files:show': true,
+  'files:drag-out': true,
+  'files:prefetch': true,
   'app:take-open': true,
 } as const satisfies Record<keyof ClientInvoke, true>;
 
@@ -458,6 +535,8 @@ export interface ClientEvents {
   'remote:changed': (s: RemoteAdminStatus) => void;
   /** This window's connection to another Atelier changed (reconnecting, failed, back to local). */
   'remote:connection': (s: ConnectionState) => void;
+  /** An explorer transfer progressed or ended. */
+  'files:transfer': (t: Transfer) => void;
 }
 
 export type Events = HostEvents & ClientEvents;
@@ -484,6 +563,7 @@ export const CLIENT_EVENTS = {
   'notify:activate': true,
   'remote:changed': true,
   'remote:connection': true,
+  'files:transfer': true,
 } as const satisfies Record<keyof ClientEvents, true>;
 
 /** Emits a host event to the views attached to the host. */

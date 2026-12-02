@@ -15,6 +15,7 @@ import { api, ptyPort } from '../lib/api';
 import { confirmDialog, openMenu, t, toast, useApp } from '../state/app';
 import { applyTerminalState, patchRuntime, runtimeOf, useRuntime } from '../state/runtime';
 import { filesToHost } from '../state/files';
+import { HOST_PATH_MIME, takeExplorerDrop } from '../state/explorer';
 import { endClaudeSession, findTerminal, terminalWithSession } from '../state/workspace';
 import { appShortcut, runShortcut } from './shortcuts';
 import { terminalTheme } from './theme';
@@ -608,13 +609,20 @@ export class TerminalController {
   }
 
   private onDragOver(e: DragEvent): void {
-    if (e.dataTransfer?.types.includes('Files')) {
+    if (e.dataTransfer?.types.includes('Files') || e.dataTransfer?.types.includes(HOST_PATH_MIME)) {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
     }
   }
 
   private async onDrop(e: DragEvent): Promise<void> {
+    // From the explorer: the item is on the host already, its path is pasted (never a copy).
+    const hostPath = takeExplorerDrop(e.dataTransfer);
+    if (hostPath) {
+      e.preventDefault();
+      e.stopPropagation();
+      return this.pastePaths([hostPath]);
+    }
     const files = [...(e.dataTransfer?.files ?? [])];
     if (files.length === 0) return;
     e.preventDefault();

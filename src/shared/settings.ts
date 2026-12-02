@@ -48,6 +48,11 @@ export const SettingsSchema = z.object({
   /** Show the Claude plan's weekly usage in the status bar (reported by sessions in Atelier through the hub). */
   showClaudeUsage: bool(true),
   sidebarWidth: num(272, 200, 480).transform(Math.round),
+  /** The explorer panel (the host's files) on the right of the window. */
+  explorerOpen: bool(false),
+  explorerWidth: num(300, 200, 640).transform(Math.round),
+  /** The explorer shows hidden files (dot names, Windows' system folders). */
+  explorerHidden: bool(false),
   confirmCloseRunning: bool(true),
   /** Closing the window leaves Atelier in the tray: terminals and Claude sessions keep running. */
   keepRunningInBackground: bool(false),

@@ -3,6 +3,7 @@ import {
   ArrowSync16Regular,
   FolderAdd16Regular,
   Grid16Regular,
+  PanelRight16Regular,
   Search16Regular,
   Settings16Regular,
   SplitVertical16Regular,
@@ -13,6 +14,7 @@ import { LAUNCHERS } from '@shared/launchers';
 import { shortPath } from '../../lib/format';
 import { checkForUpdates, useApp, useT } from '../../state/app';
 import { openLibrary, useLibrary } from '../../state/library';
+import { toggleExplorer } from '../../state/explorer';
 import {
   activateProject,
   newTerminalInActive,
@@ -104,6 +106,14 @@ function Palette() {
         kind: t('palette.action'),
         icon: <Grid16Regular />,
         run: () => openLibrary(true),
+      },
+      {
+        key: 'a:explorer',
+        title: t('explorer.palette'),
+        sub: 'Ctrl+Shift+E',
+        kind: t('palette.action'),
+        icon: <PanelRight16Regular />,
+        run: () => toggleExplorer(),
       },
       {
         key: 'a:new',

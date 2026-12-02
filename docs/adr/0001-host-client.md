@@ -25,6 +25,9 @@ reloading the window kills every shell.
   connection over LAN/VPN (Tailscale); no relay.
 - **Background host:** login item (`--background`) running as the user, tray icon; "install" copies the app from
   the portable exe to %LOCALAPPDATA%\Programs\Atelier. A per-OS-user host lock keeps one host per user.
+- **Files:** a view browses the host's folders and files (`fs:*` host channels) and moves files both ways in chunks
+  over the same RPC (`fs:read` stateless reads; `upload:*` into a folder); the transfer engine runs in the view's
+  main process (`main/transfers`), so the same code serves this computer's host and a remote one.
 - **Browser:** one Chromium per terminal (own profile, fixed loopback CDP port), started on demand; Claude uses it
   through chrome-devtools-mcp, views see it through a CDP screencast with tabs.
 

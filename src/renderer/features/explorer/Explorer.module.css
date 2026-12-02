@@ -1,0 +1,240 @@
+/* The explorer: a sidebar on the right (same surface and rows as the terminal list on the left). */
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  margin-top: 4px;
+  padding: 0 6px 0 12px;
+}
+.title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--fg-3);
+  font: 600 var(--fs-caption) / 1 var(--font-small);
+}
+.host {
+  margin-left: 6px;
+  font-weight: 400;
+}
+
+/* Where the tree starts: a button opening the root menu, with the path's last folders. */
+.rootBar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 6px 4px;
+}
+.rootButton {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg-2);
+  font: var(--fs-caption) var(--font-mono);
+  text-align: left;
+}
+.rootButton:hover {
+  background: var(--bg-hover);
+  color: var(--fg-1);
+}
+.rootPath {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  /* The end of a path is what tells folders apart: cut at the start. */
+  direction: rtl;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 0 8px;
+  outline: none;
+}
+.treeDrop {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  border-radius: var(--r-md);
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin: 0 6px;
+  padding-right: 8px;
+  border-radius: var(--r-sm);
+  color: var(--fg-1);
+  cursor: default;
+  user-select: none;
+}
+.row:hover {
+  background: var(--bg-hover);
+}
+.selected,
+.selected:hover {
+  background: var(--bg-selected-inactive);
+}
+.tree:focus-within .selected {
+  background: var(--bg-selected);
+}
+.focus::before {
+  content: '';
+  position: absolute;
+  left: -3px;
+  top: 50%;
+  width: 3px;
+  height: 14px;
+  margin-top: -7px;
+  border-radius: 1.5px;
+  background: var(--accent);
+}
+.dropTarget,
+.dropTarget:hover {
+  background: var(--accent-subtle);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.hiddenEntry {
+  opacity: 0.6;
+}
+.chevron {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  color: var(--fg-3);
+}
+.icon {
+  flex: none;
+  color: var(--fg-3);
+}
+.folderIcon {
+  flex: none;
+  color: var(--accent-text);
+}
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-body);
+}
+.meta {
+  flex: none;
+  color: var(--fg-3);
+  font: var(--fs-caption) var(--font-small);
+}
+.note {
+  padding: 6px 12px 6px 34px;
+  color: var(--fg-3);
+  font-size: var(--fs-caption);
+}
+.empty {
+  padding: 16px;
+  color: var(--fg-3);
+  font-size: var(--fs-caption);
+  line-height: 1.5;
+}
+
+/* Transfers under the tree. */
+.transfers {
+  flex: none;
+  max-height: 40%;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  padding: 4px 0 6px;
+}
+.transfersHead {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 6px 0 12px;
+  color: var(--fg-3);
+  font: 600 var(--fs-caption) / 1 var(--font-small);
+}
+.transfersHead > span {
+  flex: 1;
+}
+.transfer {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: 6px;
+  row-gap: 3px;
+  margin: 2px 6px;
+  padding: 4px 4px 4px 8px;
+  border-radius: var(--r-sm);
+}
+.transfer:hover {
+  background: var(--bg-hover);
+}
+.transferName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-caption);
+}
+.transferSub {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  color: var(--fg-3);
+  font: var(--fs-caption) var(--font-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.transferFailed {
+  color: var(--danger);
+}
+.bar {
+  grid-column: 1 / -1;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 1.5px;
+  background: var(--bg-raised);
+}
+.barFill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.2s linear;
+}
+.transferActions {
+  display: flex;
+}
+
+/* Conflict dialog. */
+.choices {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.applyAll {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--fg-2);
+  font-size: var(--fs-caption);
+}

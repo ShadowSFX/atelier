@@ -102,7 +102,9 @@ export class HostCore {
     this.terminals = parts.terminals;
     this.stats = parts.stats;
     this.hubReady = parts.hubReady;
-    this.fs = new FsService(join(opts.userData, 'uploads'));
+    this.fs = new FsService(join(opts.userData, 'uploads'), () =>
+      this.workspace.get().projects.map((p) => p.path),
+    );
     this.browser = parts.browser;
     this.handlers = { ...this.coreHandlers(), ...libraryHandlers };
   }
@@ -390,9 +392,16 @@ export class HostCore {
       'fs:roots': () => this.fs.roots(),
       'fs:list': (dir, opts) => this.fs.list(dir, opts ?? {}),
       'fs:mkdir': (parent, name) => this.fs.mkdir(parent, name),
-      'upload:begin': (name, size) => this.fs.uploadBegin(name, size),
-      'upload:chunk': (id, data) => this.fs.uploadChunk(id, data),
+      'fs:rename': (path, name) => this.fs.rename(path, name),
+      'fs:delete': (paths) => this.fs.remove(paths),
+      'fs:exists': (dir, names) => this.fs.exists(dir, names),
+      'fs:walk': (path) => this.fs.walk(path),
+      'fs:read': (path, offset, length, expect) => this.fs.read(path, offset, length, expect),
+      'fs:free': (dir) => this.fs.free(dir),
+      'upload:begin': (name, size, dest) => this.fs.uploadBegin(name, size, dest),
+      'upload:chunk': (id, data, offset) => this.fs.uploadChunk(id, data, offset),
       'upload:end': (id) => this.fs.uploadEnd(id),
+      'upload:abort': (id) => this.fs.uploadAbort(id),
       'snapshot:delete': (id) => {
         this.snapshots.delete(id);
         // Forgotten for good: its browser profile goes too.

@@ -19,6 +19,7 @@ const dataA = join(base, 'A');
 const dataB = join(base, 'B');
 const projA = join(base, 'host-proj');
 const projB = join(base, 'client-proj');
+const downloadsB = join(base, 'downloads-B');
 for (const d of [dataA, dataB, projA, projB]) mkdirSync(d);
 const PASSWORD = 'correct horse battery';
 
@@ -81,7 +82,7 @@ test('connect to another Atelier, work on its terminals, come back to this one',
     fingerprint: string;
   };
 
-  const B = await launch(dataB);
+  const B = await launch(dataB, { ATELIER_DOWNLOADS: downloadsB });
   await openProject(B.app, projB);
   await expect.poll(async () => (await ids(B.page)).length).toBe(1);
   const [termB] = await ids(B.page);
@@ -142,6 +143,59 @@ test('connect to another Atelier, work on its terminals, come back to this one',
   )) as string[];
   expect(sent).toContain(join(dataA, 'uploads'));
   expect(readFileSync(sent!, 'utf8')).toBe('hello from B');
+
+  // ── The explorer: A's project files in B's window; fetched into B's Downloads/<project>, sent back, renamed, deleted.
+  writeFileSync(join(projA, 'readme.txt'), 'line1\r\nline2\n');
+  await B.page.getByRole('tab', { name: 'host-proj' }).click();
+  await B.page.getByRole('button', { name: /Archivos del host|The host's files/ }).click();
+  const tree = B.page.getByRole('tree');
+  const row = (name: string) => tree.getByRole('treeitem').filter({ hasText: name });
+  await expect(row('readme.txt')).toBeVisible({ timeout: 15_000 });
+  await row('readme.txt').click({ button: 'right' });
+  await B.page.getByRole('menuitem', { name: /^(Descargar|Download)/ }).click();
+  const fetched = join(downloadsB, 'host-proj', 'readme.txt');
+  await expect.poll(() => existsSync(fetched), { timeout: 30_000 }).toBe(true);
+  expect(readFileSync(fetched, 'utf8')).toBe('line1\r\nline2\n'); // byte for byte, line ends kept
+  // Again: the name is taken in Downloads/host-proj, B asks.
+  await row('readme.txt').click({ button: 'right' });
+  await B.page.getByRole('menuitem', { name: /^(Descargar|Download)/ }).click();
+  const ask = B.page.getByRole('alertdialog');
+  await expect(ask).toContainText('readme.txt');
+  await ask.getByRole('button', { name: /Mantener ambos|Keep both/ }).click();
+  await expect.poll(() => existsSync(join(downloadsB, 'host-proj', 'readme (1).txt')), { timeout: 30_000 }).toBe(true);
+
+  // A folder of B sent into A's project (what a drop on the panel does).
+  const pkg = join(base, 'pkg-from-B');
+  mkdirSync(join(pkg, 'inner'), { recursive: true });
+  writeFileSync(join(pkg, 'inner', 'deep.txt'), 'deep');
+  const plan = (await B.page.evaluate(
+    ([sources, destDir]) => window.atelier.invoke('files:plan-upload', { sources, destDir }),
+    [[pkg], projA] as const,
+  )) as { planId: string; conflicts: number[]; files: number };
+  expect(plan).toMatchObject({ conflicts: [], files: 1 });
+  await B.page.evaluate((id) => window.atelier.invoke('files:start', id, {}), plan.planId);
+  await expect.poll(() => existsSync(join(projA, 'pkg-from-B', 'inner', 'deep.txt')), { timeout: 30_000 }).toBe(true);
+  await expect(row('pkg-from-B')).toBeVisible({ timeout: 15_000 }); // listed again once it ended
+
+  // Rename (F2) and delete (Supr) on A, from B.
+  await row('readme.txt').click();
+  await B.page.keyboard.press('F2');
+  const rename = B.page.getByRole('dialog').filter({ hasText: /Nuevo nombre|New name/ });
+  await rename.getByRole('textbox').fill('leeme.txt');
+  await rename.getByRole('textbox').press('Enter');
+  await expect.poll(() => existsSync(join(projA, 'leeme.txt')), { timeout: 15_000 }).toBe(true);
+  await row('leeme.txt').click();
+  await B.page.keyboard.press('Delete');
+  await B.page
+    .getByRole('dialog')
+    .getByRole('button', { name: /^(Eliminar|Delete)$/ })
+    .click();
+  await expect.poll(() => existsSync(join(projA, 'leeme.txt')), { timeout: 15_000 }).toBe(false);
+  await expect(row('leeme.txt')).toHaveCount(0);
+  // The project's own folder can't be deleted from the explorer.
+  const refused = (await B.page.evaluate((p) => window.atelier.invoke('fs:delete', [p]), projA)) as { error?: string }[];
+  expect(refused[0]!.error).toBe('protected');
+  await B.page.getByRole('button', { name: /Archivos del host|The host's files/ }).click();
 
   // ── Back to this computer: B's own project and shell, as they were.
   await chip(B.page).click();

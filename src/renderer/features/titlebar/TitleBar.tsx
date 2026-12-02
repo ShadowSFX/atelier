@@ -1,4 +1,5 @@
 import { refuseLocalFolder, revealFolder } from '../../state/files';
+import { toggleExplorer } from '../../state/explorer';
 import { HostChip } from '../remote/HostChip';
 import {
   Add16Regular,
@@ -6,6 +7,7 @@ import {
   Dismiss12Regular,
   Folder16Regular,
   FolderOpen16Regular,
+  PanelRight16Regular,
   Rename16Regular,
   Search16Regular,
   Settings16Regular,
@@ -161,6 +163,7 @@ export function TitleBar() {
   const projects = useWorkspace((w) => w.projects);
   const activeId = useWorkspace((w) => w.activeProjectId);
   const library = useLibraryView((v) => v.open);
+  const explorerOpen = useApp((a) => a.settings.explorerOpen);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
 
   const onDrop = (e: React.DragEvent) => {
@@ -254,6 +257,11 @@ export function TitleBar() {
       </button>
       <div className={s.tools}>
         <HostChip />
+        {!library && (
+          <IconButton label={t('explorer.toggle')} on={explorerOpen} onClick={() => toggleExplorer()}>
+            <PanelRight16Regular />
+          </IconButton>
+        )}
         <IconButton
           label={`${t('settings.title')} (Ctrl+,)`}
           onClick={() => useApp.setState({ settingsOpen: true })}
