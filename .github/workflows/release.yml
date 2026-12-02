@@ -4,9 +4,10 @@ name: Release
 # verifies), the NSIS setup + latest.yml (only so copies installed by 0.1.0 can move to the portable exe) and the
 # Linux AppImage/.deb (+ latest-linux.yml for electron-updater) and publishes them as a GitHub Release.
 #
-# One job creates the release as a draft, both builds upload into it (two jobs creating it at once raced: the second
-# got 422 already_exists), and it is published only when both succeeded: updaters never see a release with half of
-# its files.
+# One job creates the release as a draft and hands its id to the builds; they upload their files to that id and the
+# release is published only when both succeeded (updaters never see half a release). electron-builder doesn't publish:
+# it finds an existing release through GitHub's list of releases, which can leave out a new one for a long time, and
+# then tries to create it again (v0.7.0: 422 already_exists on Windows, twice).
 on:
   push:
     tags: ['v*.*.*']
@@ -17,16 +18,25 @@ permissions:
 jobs:
   draft:
     runs-on: ubuntu-24.04
+    outputs:
+      id: ${{ steps.draft.outputs.id }}
     steps:
       - name: Draft release
+        id: draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
-          # A re-run finds it already there (a draft, or published by an earlier run): nothing to create.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then exit 0; fi
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "${GITHUB_REF_NAME#v}" --notes ""
+          tag="$GITHUB_REF_NAME"
+          # A run on a tag whose release is already there (published) uploads into it again.
+          id=$(gh api "repos/$GH_REPO/releases/tags/$tag" --jq .id 2>/dev/null || true)
+          if [ -z "$id" ]; then
+            id=$(gh api --method POST "repos/$GH_REPO/releases" -f tag_name="$tag" -f name="${tag#v}" -f body="" \
+              -F draft=true --jq .id)
+          fi
+          echo "release $tag: id $id"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
 
   release:
     needs: draft
@@ -64,28 +74,49 @@ jobs:
       - run: npm run typecheck
       - run: npm test
 
-      - name: Build and publish
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-vite build && npx electron-builder --publish always
+      # Built only; the update files (latest*.yml) are written anyway because a publish provider is configured.
+      - name: Build
+        run: npx electron-vite build && npx electron-builder --publish never
 
       # The portable exe's self-updater (src/main/portableUpdater.ts) only installs a release that has this file.
       - name: Checksum for the Windows updater
         if: runner.os == 'Windows'
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $hash = (Get-FileHash release/Atelier.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  Atelier.exe" | Out-File -FilePath release/Atelier.exe.sha256 -Encoding ascii -NoNewline
-          gh release upload "$env:GITHUB_REF_NAME" release/Atelier.exe.sha256 --clobber
+
+      - name: Upload to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ needs.draft.outputs.id }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          if [ "$RUNNER_OS" = Windows ]; then
+            files=(Atelier.exe Atelier.exe.sha256 "Atelier-Setup-$v.exe" "Atelier-Setup-$v.exe.blockmap" latest.yml)
+          else
+            files=("Atelier-$v-x86_64.AppImage" "Atelier-$v-amd64.deb" latest-linux.yml)
+          fi
+          for f in "${files[@]}"; do [ -f "release/$f" ] || { echo "missing release/$f"; exit 1; }; done
+          for f in "${files[@]}"; do
+            # A re-run replaces what an earlier attempt uploaded.
+            old=$(gh api "repos/$GH_REPO/releases/$RELEASE_ID/assets?per_page=100" --jq ".[] | select(.name == \"$f\") | .id")
+            if [ -n "$old" ]; then gh api --method DELETE "repos/$GH_REPO/releases/assets/$old"; fi
+            echo "uploading $f"
+            gh api --method POST -H "Content-Type: application/octet-stream" \
+              "https://uploads.github.com/repos/$GH_REPO/releases/$RELEASE_ID/assets?name=$f" \
+              --input "release/$f" --jq .name
+          done
 
   publish:
-    needs: release
+    needs: [draft, release]
     runs-on: ubuntu-24.04
     steps:
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          RELEASE_ID: ${{ needs.draft.outputs.id }}
+        run: gh api --method PATCH "repos/$GH_REPO/releases/$RELEASE_ID" -F draft=false -f make_latest=true --jq .html_url
