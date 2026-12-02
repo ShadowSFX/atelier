@@ -229,6 +229,31 @@
   text-align: center;
 }
 
+/* ───────────── Scroll to bottom ───────────── */
+
+/* Same surface as the find bar; clear of the overview ruler and the scrollbar on the right. Under the drop zones. */
+.body > .toBottom {
+  position: absolute;
+  right: 20px;
+  bottom: 14px;
+  z-index: 4;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line-popup);
+  border-radius: 50%;
+  background: var(--bg-popup);
+  box-shadow: var(--shadow-menu);
+  color: var(--fg-2);
+  animation: fade-in 120ms both;
+}
+.body > .toBottom:hover:not(:disabled) {
+  background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--bg-popup);
+  color: var(--fg-1);
+}
+.body > .toBottom:active:not(:disabled) {
+  background: linear-gradient(var(--bg-pressed), var(--bg-pressed)), var(--bg-popup);
+}
+
 /* ───────────── Empty states ───────────── */
 
 .empty {

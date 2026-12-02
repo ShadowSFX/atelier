@@ -1,5 +1,8 @@
 .app {
   display: grid;
+  /* One column exactly as wide as the window: an `auto` column grows to its items' min-content (all the project
+     tabs side by side) and crops the whole app on a narrower monitor. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--h-titlebar) minmax(0, 1fr) var(--h-statusbar);
   height: 100%;
 }

@@ -34,12 +34,42 @@
   background: var(--bg-content);
 }
 
+/* The tabs and, only when they don't fit, an arrow on each side. Shrinks to nothing before the drag gap does. */
+.strip {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.arrow {
+  flex: none;
+}
+/* Scrolls sideways (no scrollbar). The padding leaves room for what sticks out of a tab: the color stripe (top),
+   the activity dot and the drop marker (left). No-drag: a drag region would swallow the wheel. */
 .tabs {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
   min-width: 0;
-  overflow: hidden;
+  padding: 5px 3px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-app-region: no-drag;
+}
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+/* A side with more tabs fades out (a mask: only its alpha matters). */
+.tabs[data-fade-left] {
+  mask-image: linear-gradient(to right, transparent, #000 16px);
+}
+.tabs[data-fade-right] {
+  mask-image: linear-gradient(to left, transparent, #000 16px);
+}
+.tabs[data-fade-left][data-fade-right] {
+  mask-image: linear-gradient(to right, transparent, #000 16px, #000 calc(100% - 16px), transparent);
 }
 
 .tab {
@@ -47,8 +77,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 0 1 auto;
-  min-width: 96px;
+  /* Full width (up to the max): the strip scrolls instead of squeezing names to an ellipsis. */
+  flex: none;
   max-width: 220px;
   height: 30px;
   padding: 0 4px 0 10px;
@@ -134,9 +164,10 @@
   margin-left: 2px;
 }
 
+/* The window's drag handle: never narrower than 48px, however many tabs are open. */
 .spacer {
-  flex: 1 1 16px;
-  min-width: 16px;
+  flex: 1 1 48px;
+  min-width: 48px;
   align-self: stretch;
 }
 
@@ -144,7 +175,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 0 1 360px;
+  /* Gives up its width before the tabs do. */
+  flex: 0 100 360px;
+  container-type: inline-size;
   min-width: 140px;
   height: 30px;
   padding: 0 6px 0 10px;
@@ -176,4 +209,24 @@
 .tools {
   display: flex;
   margin-left: 6px;
+}
+
+/* A squeezed search box drops its shortcut first; a narrow window keeps only its icon (it still opens the
+   palette). */
+@container (max-width: 240px) {
+  .kbd {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .search {
+    flex: none;
+    justify-content: center;
+    width: 30px;
+    min-width: 0;
+    padding: 0;
+  }
+  .searchText {
+    display: none;
+  }
 }

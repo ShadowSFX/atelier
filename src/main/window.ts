@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { BrowserWindow, screen, session, shell } from 'electron';
 import { z } from 'zod';
 import { JsonStore } from '../host/store/JsonStore';
+import { MIN_HEIGHT, MIN_WIDTH, restoreBounds } from './windowBounds';
 
 const Bounds = z.object({
   x: z.number().optional(),
@@ -12,14 +13,13 @@ const Bounds = z.object({
 });
 type Bounds = z.infer<typeof Bounds>;
 
-/** Keeps the saved bounds only if they are still visible on a connected display. */
+/** The saved bounds, kept on a connected display and no larger than its work area. */
 function onScreen(b: Bounds): Bounds {
-  if (b.x === undefined || b.y === undefined) return b;
-  const visible = screen.getAllDisplays().some((d) => {
-    const a = d.workArea;
-    return b.x! + 100 > a.x && b.x! < a.x + a.width - 100 && b.y! >= a.y - 10 && b.y! < a.y + a.height - 60;
-  });
-  return visible ? b : { width: b.width, height: b.height, maximized: b.maximized };
+  return restoreBounds(
+    b,
+    screen.getAllDisplays().map((d) => d.workArea),
+    screen.getPrimaryDisplay().workArea,
+  );
 }
 
 export const TITLE_BAR_HEIGHT = 40;
@@ -35,8 +35,8 @@ export function createMainWindow(userData: string, dark: boolean, visible = true
     ...(saved.x !== undefined && saved.y !== undefined ? { x: saved.x, y: saved.y } : {}),
     width: saved.width,
     height: saved.height,
-    minWidth: 760,
-    minHeight: 460,
+    minWidth: MIN_WIDTH,
+    minHeight: MIN_HEIGHT,
     show: false,
     backgroundColor: dark ? '#15181D' : '#F1F2F6',
     titleBarStyle: 'hidden',

@@ -33,9 +33,12 @@ import {
   setProjectColor,
   useWorkspace,
 } from '../../state/workspace';
+import { TabStrip } from './TabStrip';
 import s from './TitleBar.module.css';
 
 const PROJECT_DRAG = 'application/x-atelier-project';
+/** What may be dropped on the tabs (a tab, a library card, a folder): it scrolls the strip over an arrow. */
+const DRAG_TYPES = [PROJECT_DRAG, LIBRARY_DRAG, 'Files'];
 
 function projectMenu(p: Project, x: number, y: number): void {
   openMenu(x, y, [
@@ -190,8 +193,12 @@ export function TitleBar() {
           e.dataTransfer.types.includes('Files')
         ) {
           e.preventDefault();
-          // Over the empty part of the bar: the end of the tabs.
-          if (e.dataTransfer.types.includes(LIBRARY_DRAG) && e.target === e.currentTarget)
+          // Over the empty part of the bar (or of the strip): the end of the tabs.
+          const over = e.target as HTMLElement;
+          if (
+            e.dataTransfer.types.includes(LIBRARY_DRAG) &&
+            (over === e.currentTarget || over.dataset.dropEnd !== undefined)
+          )
             setDropIndex(projects.length);
         }
       }}
@@ -208,7 +215,7 @@ export function TitleBar() {
       >
         <Logo />
       </button>
-      <div className={s.tabs} role="tablist" aria-label="Projects">
+      <TabStrip activeId={library ? null : activeId} count={projects.length} dragTypes={DRAG_TYPES}>
         {projects.map((p, i) => (
           <ProjectTab
             key={p.id}
@@ -220,9 +227,12 @@ export function TitleBar() {
           />
         ))}
         {dropIndex === projects.length && (
-          <span className={s.dropBefore} style={{ position: 'relative', width: 0, height: 22 }} />
+          <span
+            className={s.dropBefore}
+            style={{ position: 'relative', flex: 'none', width: 0, height: 22 }}
+          />
         )}
-      </div>
+      </TabStrip>
       <IconButton
         label={`${t('projects.add')} (Ctrl+Shift+O)`}
         className={s.add}
@@ -230,8 +240,14 @@ export function TitleBar() {
       >
         <Add16Regular />
       </IconButton>
-      <div className={s.spacer} />
-      <button type="button" className={s.search} onClick={() => useApp.setState({ paletteOpen: true })}>
+      <div className={s.spacer} data-drop-end="" />
+      <button
+        type="button"
+        className={s.search}
+        aria-label={t('titlebar.search')}
+        title={`${t('titlebar.search')} (Ctrl+Shift+P)`}
+        onClick={() => useApp.setState({ paletteOpen: true })}
+      >
         <Search16Regular />
         <span className={s.searchText}>{t('titlebar.search')}</span>
         <span className={s.kbd}>Ctrl Shift P</span>

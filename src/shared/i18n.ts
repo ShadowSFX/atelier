@@ -9,6 +9,8 @@ export const STRINGS = {
   'app.name': ['Atelier', 'Atelier'],
   'titlebar.search': ['Buscar proyectos, terminales y acciones', 'Search projects, terminals and actions'],
   'projects.add': ['Agregar proyecto', 'Add project'],
+  'projects.scrollLeft': ['Desplazar pestañas a la izquierda', 'Scroll tabs left'],
+  'projects.scrollRight': ['Desplazar pestañas a la derecha', 'Scroll tabs right'],
   'projects.addTitle': ['Elige la carpeta del proyecto', 'Choose the project folder'],
   'projects.rename': ['Cambiar nombre', 'Rename'],
   'projects.color': ['Color', 'Color'],
@@ -89,6 +91,7 @@ export const STRINGS = {
   'term.starting': ['Iniciando {0}…', 'Starting {0}…'],
   'term.exited': ['El proceso terminó con código {0}.', 'The process exited with code {0}.'],
   'term.restartHint': ['Enter para reiniciar', 'Enter to restart'],
+  'term.toBottom': ['Ir al final (Ctrl+Shift+End)', 'Scroll to bottom (Ctrl+Shift+End)'],
   'term.spawnFailed': ['No se pudo iniciar {0}: {1}', "Couldn't start {0}: {1}"],
   'term.cwdFallback': [
     'La carpeta {0} no existe; la terminal se abrió en tu carpeta personal.',

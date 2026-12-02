@@ -124,6 +124,7 @@ declare global {
       ids(): string[];
       text(id: string, lines?: number): string | null;
       gpu(id: string): boolean | null;
+      atBottom(id: string): boolean | null;
       notifications(): readonly {
         terminalId: string;
         kind: string;
@@ -138,5 +139,6 @@ window.__atelier = {
   ids: () => [...controllers.keys()],
   text: (id, lines) => controllers.get(id)?.text(lines) ?? null,
   gpu: (id) => controllers.get(id)?.hasGpu() ?? null,
+  atBottom: (id) => controllers.get(id)?.atBottom ?? null,
   notifications: () => recentNotifications(),
 };

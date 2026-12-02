@@ -33,6 +33,7 @@ import {
 import { attachTerminal, getController, releaseTerminal } from '../../terminal/registry';
 import type { TerminalController } from '../../terminal/TerminalController';
 import { TERMINAL_DRAG } from '../sidebar/Sidebar';
+import { ScrollToBottom } from './ScrollToBottom';
 import { SearchBar } from './SearchBar';
 import { launch, LauncherIcon } from '../launch/launch';
 import s from './PaneGrid.module.css';
@@ -141,6 +142,7 @@ function PaneSlot({ project, index, weight }: { project: Project; index: number;
       <div className={s.split}>
         <div ref={body} className={s.body}>
           {ctrl && <SearchBar c={ctrl} />}
+          {ctrl && !moving && <ScrollToBottom c={ctrl} />}
           {moving ? (
             <div className={s.starting}>{t('move.paneMoving')}</div>
           ) : (

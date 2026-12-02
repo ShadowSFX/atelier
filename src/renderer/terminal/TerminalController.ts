@@ -91,6 +91,8 @@ export class TerminalController {
   private follow: { cols: number; rows: number } | null = null;
   private readonly listeners = new Set<Listener>();
   private readonly observer: ResizeObserver;
+  /** The view shows the last line (false: scrolled back through the history). */
+  atBottom = true;
   searchState: SearchState = {
     open: false,
     query: '',
@@ -180,6 +182,10 @@ export class TerminalController {
       this.notify();
     });
     this.registerShellIntegration();
+    // The "scroll to bottom" button follows the viewport (the alternate screen has no history: always at bottom).
+    this.term.onScroll(() => this.syncBottom());
+    this.term.onResize(() => this.syncBottom());
+    this.term.buffer.onBufferChange(() => this.syncBottom());
 
     this.observer = new ResizeObserver(() => this.scheduleFit());
     this.observer.observe(this.host);
@@ -286,7 +292,7 @@ export class TerminalController {
     this.term.reset();
     for (const p of this.prompts) p.marker.dispose();
     this.prompts.length = 0;
-    this.term.write(r.screen);
+    this.term.write(r.screen, () => this.syncBottom());
     this.seq = r.seq;
     this.applyState(r.state);
     if (r.state.status === 'running' && r.screen) patchRuntime(this.id, { ready: true });
@@ -394,6 +400,23 @@ export class TerminalController {
 
   private notify(): void {
     for (const l of this.listeners) l();
+  }
+
+  /** Recomputes `atBottom`; listeners hear only a change (not every line of output). */
+  private syncBottom(): void {
+    if (this.disposed) return;
+    const b = this.term.buffer.active;
+    const atBottom = b.viewportY >= b.baseY;
+    if (atBottom === this.atBottom) return;
+    this.atBottom = atBottom;
+    this.notify();
+  }
+
+  /** Back to the last line, with the keyboard in the terminal. */
+  scrollToBottom(): void {
+    this.term.scrollToBottom();
+    this.syncBottom();
+    this.term.focus();
   }
 
   // ───────────── Settings & theme ─────────────
@@ -643,7 +666,7 @@ export class TerminalController {
     if (shift && !ctrl && !alt && k === 'PageUp') return (this.term.scrollPages(-1), false);
     if (shift && !ctrl && !alt && k === 'PageDown') return (this.term.scrollPages(1), false);
     if (ctrl && shift && !alt && k === 'Home') return (this.term.scrollToTop(), false);
-    if (ctrl && shift && !alt && k === 'End') return (this.term.scrollToBottom(), false);
+    if (ctrl && shift && !alt && k === 'End') return (this.scrollToBottom(), false);
     return true;
   }
 
