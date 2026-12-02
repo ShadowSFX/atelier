@@ -91,4 +91,5 @@ publish:
   provider: github
   owner: ShadowSFX
   repo: atelier
-  releaseType: release
+  # The release workflow creates the draft and publishes it once every platform uploaded (see release.yml).
+  releaseType: draft
