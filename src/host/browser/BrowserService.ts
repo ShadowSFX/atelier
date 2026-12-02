@@ -17,6 +17,13 @@ import { CdpMux } from './CdpMux';
 /** How long a browser has to answer on its pipe. */
 const START_TIMEOUT_MS = 20_000;
 
+/** This computer's window (remote views are `remote:<id>`; on the Linux server every view is remote). */
+const isLocalView = (viewId: string) => viewId === 'local';
+/** After the page changes size, how long until the screencast restarts (one restart for a burst of changes). */
+const RECAST_MS = 200;
+/** JPEG quality of the screencast sent to other computers (70 blurred the edges of text). */
+const FRAME_QUALITY = 90;
+
 interface Viewer {
   /** A frame was sent and not drawn yet: the next one waits (each view draws at its own pace). */
   busy: boolean;
@@ -35,7 +42,12 @@ interface Instance {
   viewers: Map<string, Viewer>;
   /** The screencast frame waiting for the views to draw it before Chrome sends the next. */
   pendingAck: number | null;
+  /** The page size of the last frame, and the screencast restart that follows a change of it. */
+  frameSize: string;
+  recast: NodeJS.Timeout | null;
   size: { width: number; height: number; dpr: number };
+  /** The screencast's format: PNG (lossless) while every view is on this computer, JPEG once one is remote. */
+  png: boolean;
   /** Refreshes titles and addresses while someone watches (Chrome doesn't report every title change). */
   refresh: NodeJS.Timeout | null;
 }
@@ -222,7 +234,7 @@ export class BrowserService {
     });
     const transport = pipeTransport(proc.stdio[3] as Writable, proc.stdio[4] as Readable);
     const mux = new CdpMux(transport);
-    const cdp = new Cdp(mux.client());
+    const cdp = new Cdp(mux.client({ shows: true }));
     try {
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('the browser did not answer')), START_TIMEOUT_MS);
@@ -252,13 +264,21 @@ export class BrowserService {
       session: null,
       viewers: new Map(),
       pendingAck: null,
+      frameSize: '',
+      recast: null,
       size: { width: 1280, height: 800, dpr: 1 },
+      png: true,
       refresh: null,
     };
     this.instances.set(terminalId, inst);
     proc.once('exit', () => this.gone(inst));
     cdp.on('closed', () => this.gone(inst));
     cdp.on('event', (method, params, sessionId) => this.onEvent(inst, method, params, sessionId));
+    // Claude's tools may give the page a size of their own (emulate); once they drop it, the panel's size again.
+    mux.onSize((released) => {
+      if (released) void this.applySize(inst, true);
+      this.recast(inst);
+    });
     await cdp.send('Target.setDiscoverTargets', { discover: true });
     const { targetInfos } = await cdp.send<{
       targetInfos: { targetId: string; type: string; title: string; url: string }[];
@@ -275,6 +295,7 @@ export class BrowserService {
     if (this.instances.get(inst.terminalId) !== inst) return;
     this.instances.delete(inst.terminalId);
     this.watch(inst, false);
+    if (inst.recast) clearTimeout(inst.recast);
     inst.cdp.close();
     for (const viewId of inst.viewers.keys())
       this.deps.post(viewId, { t: 'btabs', id: inst.terminalId, tabs: [], active: null, closed: true });
@@ -387,9 +408,16 @@ export class BrowserService {
     this.broadcastTabs(inst);
   }
 
-  private async applySize(inst: Instance): Promise<void> {
+  /**
+   * The page lays out at the panel's size. `again`: another client cleared the page's size, which Chrome applies to
+   * the whole page while it still counts Atelier's as set: the same size again would change nothing, so Atelier
+   * clears its own first.
+   */
+  private async applySize(inst: Instance, again = false): Promise<void> {
     if (!inst.session) return;
     const { width, height, dpr } = inst.size;
+    if (again)
+      await inst.cdp.send('Emulation.clearDeviceMetricsOverride', {}, inst.session).catch(() => undefined);
     await inst.cdp
       .send(
         'Emulation.setDeviceMetricsOverride',
@@ -399,15 +427,28 @@ export class BrowserService {
       .catch(() => undefined);
   }
 
+  /** Restarts the screencast shortly (once for a burst of calls): its first frame shows the page as it is now. */
+  private recast(inst: Instance): void {
+    if (inst.recast) clearTimeout(inst.recast);
+    inst.recast = setTimeout(() => {
+      inst.recast = null;
+      if (!inst.session || inst.viewers.size === 0 || this.instances.get(inst.terminalId) !== inst) return;
+      void inst.cdp
+        .send('Page.stopScreencast', {}, inst.session)
+        .catch(() => undefined)
+        .then(() => this.startCast(inst));
+    }, RECAST_MS);
+  }
+
   private async startCast(inst: Instance): Promise<void> {
     if (!inst.session) return;
     const { width, height, dpr } = inst.size;
+    inst.png = [...inst.viewers.keys()].every(isLocalView);
     await inst.cdp
       .send(
         'Page.startScreencast',
         {
-          format: 'jpeg',
-          quality: 70,
+          ...(inst.png ? { format: 'png' } : { format: 'jpeg', quality: FRAME_QUALITY }),
           maxWidth: Math.round(width * dpr),
           maxHeight: Math.round(height * dpr),
         },
@@ -420,6 +461,11 @@ export class BrowserService {
     inst: Instance,
     f: { data: string; sessionId: number; metadata: { deviceWidth: number; deviceHeight: number } },
   ): void {
+    // The page changed size (the panel, or Claude's tools): Chrome may keep sending the old picture with the new
+    // size, and a still page sends nothing more. A fresh screencast captures it as it is now.
+    const size = `${f.metadata.deviceWidth}x${f.metadata.deviceHeight}`;
+    if (inst.frameSize && size !== inst.frameSize) this.recast(inst);
+    inst.frameSize = size;
     let sent = false;
     for (const [viewId, v] of inst.viewers) {
       if (v.busy) continue;
@@ -431,6 +477,7 @@ export class BrowserService {
         data: f.data,
         w: f.metadata.deviceWidth,
         h: f.metadata.deviceHeight,
+        ...(inst.png ? { png: true } : {}),
       });
     }
     // Chrome sends the next frame once this one is acknowledged: when a view has drawn it (or nobody looks).
@@ -478,7 +525,7 @@ export class BrowserService {
         url: 'about:blank',
       });
       await this.show(inst, targetId).catch(() => undefined);
-    } else if (first) await this.startCast(inst);
+    } else if (first || (inst.png && !isLocalView(viewId))) await this.startCast(inst); // a remote view: JPEG
     return { ok: true, ...this.state(inst) };
   }
 
@@ -489,7 +536,11 @@ export class BrowserService {
       this.watch(inst, false);
       if (inst.session) void inst.cdp.send('Page.stopScreencast', {}, inst.session).catch(() => undefined);
       inst.pendingAck = null;
-    } else this.drawn(terminalId, viewId);
+    } else {
+      this.drawn(terminalId, viewId);
+      // The last remote view left: back to lossless frames.
+      if (!inst.png && [...inst.viewers.keys()].every(isLocalView)) void this.startCast(inst);
+    }
   }
 
   /** A view went away (a window reloaded, a remote client left): it watches nothing any more. */

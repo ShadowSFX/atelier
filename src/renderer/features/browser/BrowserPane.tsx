@@ -33,6 +33,7 @@ export function BrowserPane({ terminalId }: { terminalId: string }) {
   const view = useBrowsers((b) => b[terminalId]);
   const viewport = useRef<HTMLDivElement>(null);
   const size = useRef({ width: 0, height: 0 });
+  const frameImg = useRef<HTMLImageElement>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const where = host.remote ? host.name : t('host.local');
 
@@ -66,12 +67,22 @@ export function BrowserPane({ terminalId }: { terminalId: string }) {
     };
   }, [terminalId, view?.status]);
 
-  /** A point on the panel, in the page's CSS pixels. */
+  /**
+   * A point on the panel, in the page's CSS pixels. The image is drawn from the top-left corner one image pixel per
+   * screen pixel (shrunk only when larger than the panel), and the page may not be the panel's size (Claude's tools
+   * can set their own): its w × h CSS pixels span the drawn image.
+   */
   const point = (e: MouseEvent | WheelEvent) => {
     const r = viewport.current!.getBoundingClientRect();
-    const sx = size.current.width ? size.current.width / r.width : 1;
-    const sy = size.current.height ? size.current.height / r.height : 1;
-    return { x: (e.clientX - r.left) * sx, y: (e.clientY - r.top) * sy };
+    const img = frameImg.current;
+    const f = view?.frame;
+    if (!img || !f || !img.naturalWidth || !img.naturalHeight)
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    const box = img.getBoundingClientRect();
+    // object-fit: contain inside the image's box: the drawn width.
+    const drawn = Math.min(box.width, (box.height * img.naturalWidth) / img.naturalHeight);
+    const k = drawn > 0 ? f.w / drawn : 1;
+    return { x: (e.clientX - box.left) * k, y: (e.clientY - box.top) * k };
   };
   const mouse = (e: MouseEvent, type: 'mousePressed' | 'mouseReleased' | 'mouseMoved') => {
     if (type === 'mousePressed') viewport.current?.focus();
@@ -121,11 +132,19 @@ export function BrowserPane({ terminalId }: { terminalId: string }) {
   else
     body = view.frame ? (
       <img
+        ref={frameImg}
         className={s.frame}
         src={view.frame.url}
         alt={active?.title ?? ''}
         draggable={false}
-        onLoad={() => frameDrawn(terminalId)}
+        onLoad={(e) => {
+          // One image pixel per screen pixel: sharp, never enlarged (the image comes in device pixels).
+          const img = e.currentTarget;
+          const dpr = window.devicePixelRatio || 1;
+          img.style.width = `${img.naturalWidth / dpr}px`;
+          img.style.height = `${img.naturalHeight / dpr}px`;
+          frameDrawn(terminalId);
+        }}
       />
     ) : null;
 

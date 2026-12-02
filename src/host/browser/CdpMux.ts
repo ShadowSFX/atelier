@@ -17,7 +17,14 @@ interface Client {
   discover: boolean;
   /** Browser-level Target.setAutoAttach as this client asked it. */
   autoAttach: boolean;
+  /** It set a page size of its own (Emulation.setDeviceMetricsOverride) and hasn't dropped it. */
+  sized: boolean;
+  /** The one that shows the page (its size is the default the others fall back to). */
+  shows: boolean;
 }
+
+/** How long a client that cleared its page size has to set another before the size counts as let go. */
+const SIZE_SETTLE_MS = 300;
 
 /** What a client of the mux may not do: the browser belongs to the terminal, not to whoever drives it. */
 const REFUSED = new Set(['Browser.close', 'Browser.crash', 'Browser.crashGpuProcess']);
@@ -52,6 +59,7 @@ export class CdpMux {
   private readonly attaching = new Map<string, Client[]>();
   private discoverOn = false;
   private autoAttachOn = false;
+  private readonly sizeListeners: ((released: boolean) => void)[] = [];
 
   constructor(private readonly browser: CdpTransport) {
     browser.onMessage((t) => this.fromBrowser(t));
@@ -60,9 +68,20 @@ export class CdpMux {
     });
   }
 
-  /** A new client: a CDP connection of its own to the browser. */
-  client(): CdpTransport {
-    const c: Client = { open: true, listeners: [], closes: [], discover: false, autoAttach: false };
+  /**
+   * A new client: a CDP connection of its own to the browser. `shows`: the one that shows the page (Atelier), told
+   * when the others let go of a page size of theirs.
+   */
+  client(opts: { shows?: boolean } = {}): CdpTransport {
+    const c: Client = {
+      open: true,
+      listeners: [],
+      closes: [],
+      discover: false,
+      autoAttach: false,
+      sized: false,
+      shows: !!opts.shows,
+    };
     this.clients.add(c);
     return {
       send: (text) => {
@@ -79,6 +98,22 @@ export class CdpMux {
 
   get size(): number {
     return this.clients.size;
+  }
+
+  /**
+   * Another client changed the page's size: it set one of its own (`released` false: Chrome doesn't always send a
+   * screencast frame for it, so whoever shows the page restarts its screencast), or it let go of the one it had set
+   * (it cleared it, or it left: the browser doesn't fall back to another client's size by itself, so whoever shows
+   * the page sets its own again).
+   */
+  onSize(l: (released: boolean) => void): void {
+    this.sizeListeners.push(l);
+  }
+
+  /** Only once no other client holds a size of its own: that one still drives the page. */
+  private releaseSize(): void {
+    if ([...this.clients].some((x) => x.sized && !x.shows)) return;
+    for (const l of this.sizeListeners) l(true);
   }
 
   // ───────────── Clients → browser ─────────────
@@ -195,7 +230,23 @@ export class CdpMux {
         return;
       }
       if (sessionId) this.own(sessionId, p.client);
-      return this.deliver(p.client, { ...m, id: p.id });
+      if (!m.error && p.method === 'Emulation.setDeviceMetricsOverride') {
+        p.client.sized = true;
+        if (!p.client.shows) for (const l of this.sizeListeners) l(false);
+      }
+      this.deliver(p.client, { ...m, id: p.id });
+      if (
+        !m.error &&
+        p.method === 'Emulation.clearDeviceMetricsOverride' &&
+        p.client.sized &&
+        !p.client.shows
+      ) {
+        // Tools clear and set again in a row (emulate): released only if no new size follows.
+        const c = p.client;
+        c.sized = false;
+        setTimeout(() => c.open && !c.sized && this.releaseSize(), SIZE_SETTLE_MS);
+      }
+      return;
     }
     if (!m.method) return;
     const params = m.params ?? {};
@@ -255,11 +306,14 @@ export class CdpMux {
     if (!c.open) return;
     c.open = false;
     this.clients.delete(c);
+    const detached: Promise<Message>[] = [];
     for (const [sessionId, owners] of [...this.owners]) {
       if (!owners.delete(c) || owners.size > 0) continue;
       this.owners.delete(sessionId);
-      if (this.browser.open) void this.internal('Target.detachFromTarget', { sessionId });
+      if (this.browser.open) detached.push(this.internal('Target.detachFromTarget', { sessionId }));
     }
+    // Its page size went with its sessions.
+    if (c.sized && this.browser.open) void Promise.all(detached).then(() => this.releaseSize());
     for (const [targetId, q] of [...this.attaching]) {
       const rest = q.filter((x) => x !== c);
       if (rest.length) this.attaching.set(targetId, rest);

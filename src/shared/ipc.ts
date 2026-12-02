@@ -501,8 +501,11 @@ export type PtyFrame =
   | { t: 'size'; id: string; cols: number; rows: number; own: boolean }
   /** This view fell too far behind and is no longer sent the output: it attaches again (a fresh screen). */
   | { t: 'stale'; id: string }
-  /** The terminal's browser: a frame of the tab on screen (JPEG, base64) of w × h device pixels. */
-  | { t: 'bframe'; id: string; data: string; w: number; h: number }
+  /**
+   * The terminal's browser: a frame of the tab on screen (base64; PNG when `png`, else JPEG) of a page of w × h CSS
+   * pixels.
+   */
+  | { t: 'bframe'; id: string; data: string; w: number; h: number; png?: boolean }
   /** Its tabs changed (`closed`: the browser went away). */
   | { t: 'btabs'; id: string; tabs: BrowserTab[]; active: string | null; closed?: boolean }
   /** From a view: mouse or keyboard on the browser. */

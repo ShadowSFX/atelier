@@ -18,13 +18,16 @@ type HostHook = {
   };
 };
 
-/** Claude Code's side of the atelier-browser MCP server: starts it as Claude would and calls one tool. */
-async function mcpCall(env: Record<string, string>, tool: string): Promise<string> {
+/** Claude Code's side of the atelier-browser MCP server: started as Claude would, kept running for several calls. */
+async function mcpSession(
+  env: Record<string, string>,
+): Promise<{ call(tool: string, args?: Record<string, unknown>): Promise<string>; close(): void }> {
   const child = spawn(electronPath as unknown as string, [join(root, 'out', 'main', 'agent-browser.js')], {
     env: { ...process.env, ...env, ELECTRON_RUN_AS_NODE: '1' },
     stdio: ['pipe', 'pipe', 'inherit'],
   });
   let buf = '';
+  let nextId = 1;
   const answers = new Map<number, (v: unknown) => void>();
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (d: string) => {
@@ -40,21 +43,36 @@ async function mcpCall(env: Record<string, string>, tool: string): Promise<strin
       }
     }
   });
-  const ask = (id: number, method: string, params: unknown) =>
+  const ask = (method: string, params: unknown) =>
     new Promise<unknown>((resolve) => {
+      const id = nextId++;
       answers.set(id, resolve);
       child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     });
   try {
-    await ask(1, 'initialize', {
+    await ask('initialize', {
       protocolVersion: '2025-06-18',
       capabilities: {},
       clientInfo: { name: 'test', version: '1' },
     });
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
-    return JSON.stringify(await ask(2, 'tools/call', { name: tool, arguments: {} }));
-  } finally {
+  } catch (err) {
     child.kill();
+    throw err;
+  }
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  return {
+    call: async (tool, args = {}) => JSON.stringify(await ask('tools/call', { name: tool, arguments: args })),
+    close: () => void child.kill(),
+  };
+}
+
+/** One tool call in a session of its own. */
+async function mcpCall(env: Record<string, string>, tool: string): Promise<string> {
+  const mcp = await mcpSession(env);
+  try {
+    return await mcp.call(tool);
+  } finally {
+    mcp.close();
   }
 }
 
@@ -134,8 +152,8 @@ test("a terminal's own browser: shown and used in its pane, the one its Claude s
   await expect(panel.getByRole('tab', { selected: true })).toHaveText(/Atelier Test Page/, {
     timeout: 30_000,
   });
-  // Live frames of the page.
-  await expect(panel.locator('img')).toHaveAttribute('src', /^data:image\/jpeg;base64,/, { timeout: 30_000 });
+  // Live frames of the page: lossless on this computer.
+  await expect(panel.locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/, { timeout: 30_000 });
 
   // ── A click in the panel reaches the page.
   const box = (await panel.locator('img').boundingBox())!;
@@ -184,6 +202,51 @@ test("a terminal's own browser: shown and used in its pane, the one its Claude s
   }, id!);
   const listed = await mcpCall(hubEnv, 'list_pages');
   expect(listed).toContain(`localhost:${port}`);
+
+  // ── Claude emulates a small viewport: Chrome draws that page fitted to the panel and the panel shows its pixels
+  // as they are (never stretched again: the blur), a click maps onto the page; once Claude drops it, the page is
+  // the panel's size again.
+  const frameSize = () =>
+    panel.locator('img').evaluate((img: HTMLImageElement) => {
+      const r = img.getBoundingClientRect();
+      return `${img.naturalWidth}x${img.naturalHeight} drawn ${Math.round(r.width)}x${Math.round(r.height)}`;
+    });
+  /** The image is drawn one pixel per pixel, with the page's 4:3 shape. */
+  const unstretched4to3 = async () => {
+    const fs = await frameSize();
+    const [nat, drawn] = fs.split(' drawn ');
+    const [w, h] = nat!.split('x').map(Number);
+    return nat === drawn && Math.abs(w! / h! - 4 / 3) < 0.02;
+  };
+  const panelSize = () =>
+    panel
+      .locator('img')
+      .evaluate((img) => `${img.parentElement!.clientWidth}x${img.parentElement!.clientHeight}`);
+  const full = await panelSize();
+  await expect.poll(frameSize).toBe(`${full} drawn ${full}`);
+  const mcp = await mcpSession(hubEnv);
+  try {
+    const listing = await mcp.call('list_pages');
+    const pageId = Number(new RegExp(`(\\d+):[^\\d]*?http://localhost:${port}/`).exec(listing)?.[1]);
+    expect(pageId, listing).toBeGreaterThan(0);
+    const call = (tool: string, args: Record<string, unknown> = {}) => mcp.call(tool, { pageId, ...args });
+    expect(await call('emulate', { viewport: '400x300x1' })).not.toMatch(/"isError":true/);
+    await expect.poll(unstretched4to3, { timeout: 15_000 }).toBe(true);
+    expect(await call('evaluate_script', { function: '() => innerWidth + "x" + innerHeight' })).toContain(
+      '400x300',
+    );
+    // Near its bottom-right corner: the click lands on the page (its button fills it).
+    await call('evaluate_script', { function: '() => { document.title = "small"; }' });
+    await expect(panel.getByRole('tab', { selected: true })).toHaveText(/small/, { timeout: 15_000 });
+    const [dw, dh] = (await frameSize()).split(' drawn ')[1]!.split('x').map(Number);
+    const small = (await panel.locator('img').boundingBox())!;
+    await page.mouse.click(small.x + dw! - 6, small.y + dh! - 6);
+    await expect(panel.getByRole('tab', { selected: true })).toHaveText(/clicked/, { timeout: 15_000 });
+    await call('emulate');
+    await expect.poll(frameSize, { timeout: 15_000 }).toBe(`${full} drawn ${full}`);
+  } finally {
+    mcp.close();
+  }
 
   // ── Tabs: a new one, shown; the panel closes (the browser stays for Claude).
   await panel.getByRole('button', { name: /Pestaña nueva|New tab/ }).click();

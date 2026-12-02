@@ -8,7 +8,7 @@ export interface BrowserView {
   detail?: string;
   tabs: BrowserTab[];
   active: string | null;
-  /** The last frame of the tab on screen (a data: URL) and its size in device pixels. */
+  /** The last frame of the tab on screen (a data: URL) and the page's size in CSS pixels. */
   frame: { url: string; w: number; h: number } | null;
 }
 
@@ -37,10 +37,15 @@ export async function showBrowser(terminalId: string): Promise<void> {
         if (f.closed) return patch(terminalId, { status: 'closed', tabs: [], active: null, frame: null });
         return patch(terminalId, { tabs: f.tabs, active: f.active });
       }
-      patch(terminalId, {
-        status: 'open',
-        frame: { url: `data:image/jpeg;base64,${f.data}`, w: f.w, h: f.h },
-      });
+      const url = `data:image/${f.png ? 'png' : 'jpeg'};base64,${f.data}`;
+      const shown = useBrowsers.getState()[terminalId]?.frame;
+      // The same image again (PNG frames of an unchanged page are identical): the <img> won't load it again, so
+      // it is drawn already; without this the host would wait for it forever.
+      if (shown && shown.url === url) {
+        if (shown.w !== f.w || shown.h !== f.h) patch(terminalId, { frame: { url, w: f.w, h: f.h } });
+        return frameDrawn(terminalId);
+      }
+      patch(terminalId, { status: 'open', frame: { url, w: f.w, h: f.h } });
     }),
   );
   patch(terminalId, { status: 'starting', detail: undefined });

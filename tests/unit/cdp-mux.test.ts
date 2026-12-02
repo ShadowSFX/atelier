@@ -156,4 +156,71 @@ describe('CdpMux', () => {
     expect(a.closed()).toBe(true);
     expect(mux.size).toBe(0);
   });
+
+  describe('page size', () => {
+    /** A client of its own (`shows`: Atelier) whose commands the browser answers at once. */
+    function answered(b: ReturnType<typeof fakeBrowser>, mux: CdpMux, shows = false) {
+      const t = mux.client({ shows });
+      let id = 0;
+      return (method: string) => {
+        t.send(JSON.stringify({ id: ++id, method, sessionId: 'S1', params: {} }));
+        b.say({ id: b.last().id, result: {} });
+      };
+    }
+    /** Owns S1 for every client the test makes, so their commands on it go through. */
+    function mux() {
+      const b = fakeBrowser();
+      const m = new CdpMux(b.transport);
+      (m as unknown as { owners: Map<string, Set<unknown>> }).owners.set('S1', {
+        has: () => true,
+        delete: () => false,
+        get size() {
+          return 1;
+        },
+      } as unknown as Set<unknown>);
+      const released: number[] = [];
+      const set: number[] = [];
+      m.onSize((r) => (r ? released : set).push(Date.now()));
+      return { b, m, released, set };
+    }
+    const settle = () => new Promise((r) => setTimeout(r, 350));
+
+    it('tells whoever shows the page when another client sets a size, and when it drops it', async () => {
+      const { b, m, released, set } = mux();
+      const claude = answered(b, m);
+      claude('Emulation.setDeviceMetricsOverride');
+      expect(set).toHaveLength(1);
+      claude('Emulation.clearDeviceMetricsOverride');
+      expect(released).toHaveLength(0);
+      await settle();
+      expect(released).toHaveLength(1);
+    });
+
+    it('not when it clears to set another right away, nor for a clear without a size, nor for its own', async () => {
+      const { b, m, released, set } = mux();
+      const claude = answered(b, m);
+      const atelier = answered(b, m, true);
+      claude('Emulation.setDeviceMetricsOverride');
+      claude('Emulation.clearDeviceMetricsOverride');
+      claude('Emulation.setDeviceMetricsOverride');
+      answered(b, m)('Emulation.clearDeviceMetricsOverride');
+      atelier('Emulation.setDeviceMetricsOverride');
+      atelier('Emulation.clearDeviceMetricsOverride');
+      await settle();
+      expect(released).toHaveLength(0);
+      expect(set).toHaveLength(2); // Claude's two sizes, not Atelier's
+    });
+
+    it('when a client that held a size leaves', async () => {
+      const { b, m, released } = mux();
+      const t = m.client();
+      t.send(
+        JSON.stringify({ id: 1, method: 'Emulation.setDeviceMetricsOverride', sessionId: 'S1', params: {} }),
+      );
+      b.say({ id: b.last().id, result: {} });
+      t.close();
+      await tick();
+      expect(released).toHaveLength(1);
+    });
+  });
 });
