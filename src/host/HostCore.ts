@@ -1,6 +1,6 @@
-import { statSync } from 'node:fs';
+import { mkdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { Handlers, HostEmit, HostInvoke } from '@shared/ipc';
 import type { Settings } from '@shared/settings';
 import { liveUsage, type ClaudeUsage } from '@shared/usage';
@@ -18,6 +18,7 @@ import type { Mover } from './library/move';
 import { log } from './log';
 import { ProfileRegistry, which } from './pty/profiles';
 import { baseEnv, PtyManager } from './pty/PtyManager';
+import { historyFile } from './shell/history';
 import { installShellScripts } from './shell/integration';
 import { StatsService } from './stats/StatsService';
 import { JsonStore } from './store/JsonStore';
@@ -205,6 +206,16 @@ export class HostCore {
     const ptys = new PtyManager(profiles, scripts, {
       envFor: (terminalId, projectId, profile) => {
         const env: Record<string, string> = { ATELIER: '1' };
+        // The project's own command history (the shell keeps the global one if its folder can't be made).
+        const history = historyFile(userData, projectId, profile.kind);
+        if (history) {
+          try {
+            mkdirSync(dirname(history), { recursive: true });
+            env.ATELIER_HISTORY = history;
+          } catch (err) {
+            log.warn('history folder', err);
+          }
+        }
         if (!hubReady) return env;
         Object.assign(env, {
           ATELIER_HUB: hub.path,

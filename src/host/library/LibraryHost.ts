@@ -10,6 +10,7 @@ import { claudeRunner } from '../claude/background';
 import { claudeConfigDir } from '../claude/sessions';
 import { log } from '../log';
 import { baseEnv } from '../pty/PtyManager';
+import { forgetHistory } from '../shell/history';
 import { analyzeFolder } from './analyze';
 import { LibraryService } from './LibraryService';
 import { Mover } from './move';
@@ -131,7 +132,17 @@ export async function startLibrary(w: LibraryWiring): Promise<{
     'library:update': (raw) => {
       const op = parseOp(raw);
       if (!op) throw new Error('invalid library operation');
-      return library.apply(op);
+      if (op.op !== 'remove') return library.apply(op);
+      const before = library.get().entries.map((e) => e.id);
+      const after = library.apply(op);
+      // Entries that really left (a project being moved stays): their command history goes too. The view closed
+      // their tabs first (renderer/state/library.ts); the host's copy of the workspace may still lag behind.
+      const kept = new Set(after.entries.map((e) => e.id));
+      void forgetHistory(
+        w.userData,
+        before.filter((id) => !kept.has(id)),
+      );
+      return after;
     },
     'library:add': (paths, collectionId) =>
       library.add(

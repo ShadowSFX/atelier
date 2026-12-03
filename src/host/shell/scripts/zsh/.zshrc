@@ -7,6 +7,21 @@ if [ "$ZDOTDIR" = "$HOME" ]; then unset ZDOTDIR; fi
 
 if [ -n "$ATELIER_CWD" ]; then builtin cd -- "$ATELIER_CWD" 2>/dev/null; unset ATELIER_CWD; fi
 
+# This project's own command history (zsh reads HISTFILE after its startup files, so this path wins). The first time,
+# it starts as a copy of the history the user's .zshrc chose; noclobber creates it only once. HISTFILE=/dev/null
+# (history turned off) stays off; an unset HISTFILE is just zsh's default.
+if [[ -n $ATELIER_HISTORY && $HISTFILE != /dev/null ]]; then
+  if [[ ! -e $ATELIER_HISTORY && -n $HISTFILE && -r $HISTFILE ]]; then
+    ( setopt noclobber; cat -- "$HISTFILE" > "$ATELIER_HISTORY" ) 2>/dev/null
+  fi
+  HISTFILE=$ATELIER_HISTORY
+  (( SAVEHIST > 0 )) || SAVEHIST=10000 # zsh saves nothing by default
+  (( HISTSIZE >= SAVEHIST )) || HISTSIZE=$SAVEHIST
+  # Each command is written at once: a shell that is killed saves nothing on its way out.
+  [[ -o sharehistory ]] || setopt inc_append_history
+fi
+unset ATELIER_HISTORY
+
 typeset -g __atelier_arrow=$'\ue0b0' __atelier_thin=$'\ue0b1' __atelier_branch=$'\ue0a0'
 typeset -g __atelier_cross=$'\u2718' __atelier_clock=$'\uf017' __atelier_more=$'\u2026'
 typeset -g __atelier_start= __atelier_ran= __atelier_ps= __atelier_bg=

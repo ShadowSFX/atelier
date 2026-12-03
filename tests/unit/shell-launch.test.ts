@@ -45,3 +45,46 @@ describe('buildLaunch: launcher variables', () => {
     expect(l.env.WSLENV!.split(':')).not.toContain(CODE_MODE_ENV);
   });
 });
+
+describe('buildLaunch: project history', () => {
+  const history = 'C:\\data\\history\\p1\\bash_history';
+  const launch = (profile: Profile) =>
+    buildLaunch({
+      profile,
+      cwd: 'C:\\work',
+      scripts,
+      powerline: false,
+      env: { ATELIER_HISTORY: history },
+      claudeExe: null,
+    });
+
+  it('hands WSL the path converted to Linux (WSLENV /p)', () => {
+    expect(launch(wsl).env.WSLENV!.split(':')).toContain('ATELIER_HISTORY/p');
+  });
+
+  it('gives Git Bash forward slashes', () => {
+    const l = launch({
+      id: 'gitbash',
+      name: 'Git Bash',
+      kind: 'gitbash',
+      file: 'bash.exe',
+      args: [],
+    } as Profile);
+    expect(l.env.ATELIER_HISTORY).toBe('C:/data/history/p1/bash_history');
+  });
+
+  it('keeps it for PowerShell and drops it where no script reads it', () => {
+    const ps = launch({
+      id: 'pwsh',
+      name: 'PowerShell',
+      kind: 'powershell',
+      file: 'pwsh.exe',
+      args: [],
+    } as Profile);
+    expect(ps.env.ATELIER_HISTORY).toBe(history);
+    const cmd = launch({ id: 'cmd', name: 'cmd', kind: 'cmd', file: 'cmd.exe', args: [] } as Profile);
+    expect(cmd.env.ATELIER_HISTORY).toBeUndefined();
+    const fish = launch({ id: 'fish', name: 'fish', kind: 'fish', file: 'fish', args: [] } as Profile);
+    expect(fish.env.ATELIER_HISTORY).toBeUndefined();
+  });
+});

@@ -18,6 +18,20 @@ unset ATELIER_LOGIN
 # The directory Atelier asked for (a login profile may `cd ~`).
 if [ -n "$ATELIER_CWD" ]; then builtin cd -- "$ATELIER_CWD" 2>/dev/null; unset ATELIER_CWD; fi
 
+# This project's own command history (bash reads HISTFILE after its startup files, so this path wins). The first
+# time, it starts as a copy of the history the user's files chose; set -C creates it only once (O_EXCL). Someone
+# who turned the history file off (HISTFILE unset or /dev/null) keeps it off.
+__atelier_history=
+if [ -n "$ATELIER_HISTORY" ] && [ -n "$HISTFILE" ] && [ "$HISTFILE" != /dev/null ]; then
+  if [ ! -e "$ATELIER_HISTORY" ] && [ -r "$HISTFILE" ]; then
+    (set -C; cat -- "$HISTFILE" > "$ATELIER_HISTORY") 2>/dev/null
+  fi
+  HISTFILE=$ATELIER_HISTORY
+  shopt -s histappend # leaving appends instead of overwriting the lines of the project's other terminals
+  __atelier_history=1
+fi
+unset ATELIER_HISTORY
+
 __atelier_arrow=$'\xee\x82\xb0'
 __atelier_thin=$'\xee\x82\xb1'
 __atelier_branch=$'\xee\x82\xa0'
@@ -75,6 +89,9 @@ __atelier_git() { # sets __atelier_br and __atelier_dirty with a single git call
 
 __atelier_prompt() {
   local ec=$? elapsed=
+  # A project history gets each command at once: a shell that is killed (closing a terminal on Windows) saves
+  # nothing on its way out.
+  if [ -n "$__atelier_history" ]; then history -a 2>/dev/null; fi
   if [ -n "$__atelier_start" ]; then elapsed=$((SECONDS - __atelier_start)); fi
   __atelier_start=
   if [ "$PWD" != "$__atelier_lastpwd" ]; then

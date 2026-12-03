@@ -78,6 +78,7 @@ const WSL_SHARED = [
   'ATELIER_POWERLINE',
   'ATELIER_LOGIN',
   'ATELIER_CWD',
+  'ATELIER_HISTORY/p',
   'ATELIER_HUB',
   'ATELIER_PROJECT',
   'ATELIER_TERMINAL',
@@ -117,6 +118,7 @@ export function buildLaunch(o: LaunchOptions): Launch {
     case 'cmd': {
       env.PROMPT = cmdPrompt(o.powerline);
       delete env.ATELIER_CWD;
+      delete env.ATELIER_HISTORY; // doskey keeps no history file
       let cmdline = '';
       if (o.claudeExe && env.ATELIER_CLAUDE_SETTINGS) {
         // --settings after the variadic --mcp-config ends its list (`claude attach <id>`, `claude "prompt"`).
@@ -128,6 +130,7 @@ export function buildLaunch(o: LaunchOptions): Launch {
     case 'gitbash':
       env.ATELIER_LOGIN = '1';
       env.CHERE_INVOKING = '1'; // keeps Git Bash's /etc/profile from changing to $HOME
+      if (env.ATELIER_HISTORY) env.ATELIER_HISTORY = env.ATELIER_HISTORY.replace(/\\/g, '/');
       return {
         file: profile.file,
         args: ['--rcfile', scripts.bash.replace(/\\/g, '/'), '-i', ...profile.args],
@@ -157,6 +160,7 @@ export function buildLaunch(o: LaunchOptions): Launch {
       return { file: profile.file, args: ['-i', ...profile.args], cwd: o.cwd, env };
     default:
       delete env.ATELIER_CWD;
+      delete env.ATELIER_HISTORY;
       return { file: profile.file, args: profile.args, cwd: o.cwd, env };
   }
 }

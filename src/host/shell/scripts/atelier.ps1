@@ -17,6 +17,30 @@ if ($env:ATELIER_CWD) {
   Remove-Item Env:ATELIER_CWD -ErrorAction SilentlyContinue
 }
 
+# This project's own command history. PSReadLine reads its file on the first prompt, so the path set here wins.
+# The first time, it starts as a copy of the history the shell would have used (the user's profile may have moved it).
+if ($env:ATELIER_HISTORY) {
+  $__h = $env:ATELIER_HISTORY
+  Remove-Item Env:ATELIER_HISTORY -ErrorAction SilentlyContinue
+  try {
+    $__old = (Get-PSReadLineOption -ErrorAction Stop).HistorySavePath
+    if (-not (Test-Path -LiteralPath $__h)) {
+      # CreateNew is atomic: terminals of a project starting together copy it once.
+      try {
+        $__fs = [IO.File]::Open($__h, 'CreateNew', 'Write', 'ReadWrite')
+        try {
+          if ($__old -and (Test-Path -LiteralPath $__old)) {
+            $__b = [IO.File]::ReadAllBytes($__old)
+            $__fs.Write($__b, 0, $__b.Length)
+          }
+        } finally { $__fs.Dispose() }
+      } catch { }
+    }
+    Set-PSReadLineOption -HistorySavePath $__h
+  } catch { }
+  Remove-Variable __h, __old, __fs, __b -ErrorAction SilentlyContinue
+}
+
 $global:__Atelier = @{
   E = [string][char]27
   Bel = [string][char]7
