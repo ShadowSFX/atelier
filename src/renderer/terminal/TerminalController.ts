@@ -11,6 +11,7 @@ import { ACK_INTERVAL_MS } from '@shared/constants';
 import type { PtyFrame, TerminalState } from '@shared/ipc';
 import type { Settings } from '@shared/settings';
 import { quotePaths, type ShellKind } from '@shared/shell';
+import { shiftEnterInput } from '@shared/terminalKeys';
 import { api, ptyPort } from '../lib/api';
 import { confirmDialog, openMenu, t, toast, useApp } from '../state/app';
 import { applyTerminalState, patchRuntime, runtimeOf, useRuntime } from '../state/runtime';
@@ -675,6 +676,14 @@ export class TerminalController {
     if (shift && !ctrl && !alt && k === 'PageDown') return (this.term.scrollPages(1), false);
     if (ctrl && shift && !alt && k === 'Home') return (this.term.scrollToTop(), false);
     if (ctrl && shift && !alt && k === 'End') return (this.scrollToBottom(), false);
+    // Through onData like a typed key (the usual input path, scroll to bottom on input). Not once the shell ended:
+    // its Claude state may linger, and only \r restarts it.
+    const { status } = runtimeOf(this.id);
+    const seq =
+      status === 'exited' || status === 'failed'
+        ? null
+        : shiftEnterInput(e, useRuntime.getState().claude[this.id]?.state);
+    if (seq) return (this.term.input(seq, true), false);
     return true;
   }
 
