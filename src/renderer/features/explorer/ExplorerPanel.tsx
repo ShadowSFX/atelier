@@ -135,10 +135,7 @@ export function ExplorerPanel() {
     () => (root ? flatten(root, listings, expanded, loading, t) : []),
     [root, listings, expanded, loading, t],
   );
-  const order = useMemo(
-    () => rows.flatMap((r) => (r.kind === 'entry' ? [r.entry.path] : [])),
-    [rows],
-  );
+  const order = useMemo(() => rows.flatMap((r) => (r.kind === 'entry' ? [r.entry.path] : [])), [rows]);
   const remote = host.remote;
   const rootListing = root ? listings[root] : undefined;
 
@@ -170,7 +167,11 @@ export function ExplorerPanel() {
       });
     else {
       items.push({ label: t('explorer.open'), icon: <Open16Regular />, run: () => openEntry(e) });
-      items.push({ label: t('explorer.reveal'), icon: <FolderOpen16Regular />, run: () => showLocal(e.path) });
+      items.push({
+        label: t('explorer.reveal'),
+        icon: <FolderOpen16Regular />,
+        run: () => showLocal(e.path),
+      });
     }
     items.push('separator', ...uploadItems(folder), {
       label: t('files.newFolder'),
@@ -211,7 +212,11 @@ export function ExplorerPanel() {
         run: rootToProject,
       });
     if (term && term !== project?.path)
-      items.push({ label: t('explorer.rootTerminal'), icon: <FolderArrowRight16Regular />, run: rootToTerminal });
+      items.push({
+        label: t('explorer.rootTerminal'),
+        icon: <FolderArrowRight16Regular />,
+        run: rootToTerminal,
+      });
     if (rootListing?.parent) {
       const up = rootListing.parent;
       items.push({ label: t('files.up'), icon: <ArrowUp16Regular />, run: () => setRoot(up) });
@@ -220,7 +225,14 @@ export function ExplorerPanel() {
     for (const r of roots)
       items.push({
         label: r.kind === 'drive' ? r.name : `${r.name}  ${r.path}`,
-        icon: r.kind === 'drive' ? <HardDrive16Regular /> : r.kind === 'home' ? <Home16Regular /> : <Folder16Regular />,
+        icon:
+          r.kind === 'drive' ? (
+            <HardDrive16Regular />
+          ) : r.kind === 'home' ? (
+            <Home16Regular />
+          ) : (
+            <Folder16Regular />
+          ),
         run: () => setRoot(r.path),
       });
     openMenu(x, y, items);
@@ -310,47 +322,47 @@ export function ExplorerPanel() {
   };
 
   const header = (
-      <div className={s.header}>
-        <span className={s.title}>
-          {t('explorer.title')}
-          {remote && <span className={s.host}>{t('explorer.on', host.name)}</span>}
-        </span>
-        <IconButton label={t('explorer.goTerminal')} size="sm" onClick={rootToTerminal}>
-          <FolderArrowRight16Regular />
-        </IconButton>
-        <IconButton
-          label={remote ? t('explorer.upload') : t('explorer.copyHere')}
-          size="sm"
-          disabled={!root}
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            const dest = targetFolder();
-            if (dest) openMenu(r.left, r.bottom + 4, uploadItems(dest));
-          }}
-        >
-          <ArrowUpload16Regular />
-        </IconButton>
-        <IconButton
-          label={t('files.newFolder')}
-          size="sm"
-          disabled={!root}
-          onClick={() => {
-            const dest = targetFolder();
-            if (dest) void newFolder(dest);
-          }}
-        >
-          <FolderAdd16Regular />
-        </IconButton>
-        <IconButton label={t('explorer.refresh')} size="sm" disabled={!root} onClick={() => void refresh()}>
-          <ArrowSync16Regular />
-        </IconButton>
-        <IconButton label={t('explorer.showHidden')} size="sm" on={hidden} onClick={() => setHidden(!hidden)}>
-          {hidden ? <Eye16Regular /> : <EyeOff16Regular />}
-        </IconButton>
-        <IconButton label={t('common.close')} size="sm" onClick={() => toggleExplorer(false)}>
-          <Dismiss16Regular />
-        </IconButton>
-      </div>
+    <div className={s.header}>
+      <span className={s.title}>
+        {t('explorer.title')}
+        {remote && <span className={s.host}>{t('explorer.on', host.name)}</span>}
+      </span>
+      <IconButton label={t('explorer.goTerminal')} size="sm" onClick={rootToTerminal}>
+        <FolderArrowRight16Regular />
+      </IconButton>
+      <IconButton
+        label={remote ? t('explorer.upload') : t('explorer.copyHere')}
+        size="sm"
+        disabled={!root}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          const dest = targetFolder();
+          if (dest) openMenu(r.left, r.bottom + 4, uploadItems(dest));
+        }}
+      >
+        <ArrowUpload16Regular />
+      </IconButton>
+      <IconButton
+        label={t('files.newFolder')}
+        size="sm"
+        disabled={!root}
+        onClick={() => {
+          const dest = targetFolder();
+          if (dest) void newFolder(dest);
+        }}
+      >
+        <FolderAdd16Regular />
+      </IconButton>
+      <IconButton label={t('explorer.refresh')} size="sm" disabled={!root} onClick={() => void refresh()}>
+        <ArrowSync16Regular />
+      </IconButton>
+      <IconButton label={t('explorer.showHidden')} size="sm" on={hidden} onClick={() => setHidden(!hidden)}>
+        {hidden ? <Eye16Regular /> : <EyeOff16Regular />}
+      </IconButton>
+      <IconButton label={t('common.close')} size="sm" onClick={() => toggleExplorer(false)}>
+        <Dismiss16Regular />
+      </IconButton>
+    </div>
   );
 
   if (!project && !root)

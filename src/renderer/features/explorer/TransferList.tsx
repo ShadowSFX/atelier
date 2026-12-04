@@ -52,7 +52,10 @@ function TransferRow({ tr }: { tr: Transfer }) {
           ? tr.error
             ? errorText(tr.error)
             : t('explorer.tCancelled', label)
-          : t(tr.kind === 'download' ? 'explorer.tDownload' : remote ? 'explorer.tUpload' : 'explorer.tCopy', label);
+          : t(
+              tr.kind === 'download' ? 'explorer.tDownload' : remote ? 'explorer.tUpload' : 'explorer.tCopy',
+              label,
+            );
   const sub = active
     ? t('explorer.progress', formatBytes(tr.done), formatBytes(tr.bytes), tr.filesDone, tr.files)
     : tr.failures.length
@@ -63,7 +66,9 @@ function TransferRow({ tr }: { tr: Transfer }) {
       : tr.dest;
   return (
     <div className={s.transfer} title={tr.dest}>
-      <span className={cx(s.transferName, (tr.state === 'failed' || tr.failures.length > 0) && s.transferFailed)}>
+      <span
+        className={cx(s.transferName, (tr.state === 'failed' || tr.failures.length > 0) && s.transferFailed)}
+      >
         {title}
       </span>
       <span className={s.transferActions}>

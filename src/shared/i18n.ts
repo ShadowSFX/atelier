@@ -495,7 +495,7 @@ export const STRINGS = {
   'explorer.link': ['Enlace', 'Link'],
   'explorer.longPath': [
     'Algunas rutas pasan de 260 caracteres: puede que el Explorador de Windows no las abra.',
-    "Some paths are longer than 260 characters: Windows Explorer may not open them.",
+    'Some paths are longer than 260 characters: Windows Explorer may not open them.',
   ],
   'explorer.dragFetching': [
     'Se está descargando «{0}»; arrástralo de nuevo en un momento.',
@@ -531,7 +531,10 @@ export const STRINGS = {
   'explorer.replace': ['Reemplazar', 'Replace'],
   'explorer.skip': ['Omitir', 'Skip'],
   'explorer.keepBoth': ['Mantener ambos', 'Keep both'],
-  'explorer.applyAll': ['Hacer lo mismo con los {0} conflictos restantes', 'Do the same for the {0} remaining conflicts'],
+  'explorer.applyAll': [
+    'Hacer lo mismo con los {0} conflictos restantes',
+    'Do the same for the {0} remaining conflicts',
+  ],
   'explorer.renamedNames': [
     '{0} nombre(s) cambiados para que sirvan en el destino (p. ej. «{1}» → «{2}»).',
     '{0} name(s) changed to suit the destination (e.g. “{1}” → “{2}”).',

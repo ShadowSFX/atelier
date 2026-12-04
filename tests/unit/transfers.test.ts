@@ -1,5 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -88,7 +96,10 @@ describe('TransferManager', () => {
     const dest = join(downloads, 'P');
     mkdirSync(dest, { recursive: true });
     for (const n of ['a.txt', 'b.txt', 'c.txt']) writeFileSync(join(dest, n), 'old');
-    const plan = await tm.planDownload(['a.txt', 'b.txt', 'c.txt'].map((n) => join(hostDir, n)), 'P');
+    const plan = await tm.planDownload(
+      ['a.txt', 'b.txt', 'c.txt'].map((n) => join(hostDir, n)),
+      'P',
+    );
     expect(plan.conflicts).toEqual([0, 1, 2]);
     const t = tm.start(plan.planId, { 0: 'skip', 1: 'keep-both', 2: 'replace' })!;
     expect((await finished(t.id)).state).toBe('done');
@@ -124,7 +135,9 @@ describe('TransferManager', () => {
     expect((await finished(t.id)).state).toBe('done');
     expect(readFileSync(join(hostDir, 'pkg', 'data.bin')).equals(data)).toBe(true);
     if (process.platform !== 'win32')
-      expect((await import('node:fs')).statSync(join(hostDir, 'pkg', 'bin', 'run.sh')).mode & 0o111).not.toBe(0);
+      expect((await import('node:fs')).statSync(join(hostDir, 'pkg', 'bin', 'run.sh')).mode & 0o111).not.toBe(
+        0,
+      );
 
     writeFileSync(join(local, 'data.bin'), 'changed');
     writeFileSync(join(hostDir, 'pkg', 'extra.txt'), 'stays');
@@ -147,7 +160,12 @@ describe('TransferManager', () => {
     mkdirSync(d);
     for (const n of ['a:b.txt', 'Readme', 'README', 'CON']) writeFileSync(join(d, n), n);
     const plan = await tm.planDownload([d], 'P');
-    expect(plan.renamed).toEqual(expect.arrayContaining([{ from: 'a:b.txt', to: 'a_b.txt' }, { from: 'CON', to: 'CON_' }]));
+    expect(plan.renamed).toEqual(
+      expect.arrayContaining([
+        { from: 'a:b.txt', to: 'a_b.txt' },
+        { from: 'CON', to: 'CON_' },
+      ]),
+    );
     expect(plan.files).toBe(4);
     expect(plan.items).toEqual([{ name: 'mixed', dir: true }]);
   });
@@ -167,7 +185,10 @@ describe('TransferManager', () => {
     const local = join(root, 'l');
     mkdirSync(local);
     for (let i = 0; i < 5; i++) writeFileSync(join(local, `f${i}.bin`), randomBytes(2 * 1024 * 1024));
-    const plan = await tm.planUpload(readdirSync(local).map((n) => join(local, n)), hostDir);
+    const plan = await tm.planUpload(
+      readdirSync(local).map((n) => join(local, n)),
+      hostDir,
+    );
     const t = tm.start(plan.planId, {})!;
     setTimeout(() => (link.broken = true), 20);
     const end = await finished(t.id);

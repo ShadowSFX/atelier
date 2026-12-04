@@ -193,7 +193,10 @@ function ExplorerSplitter() {
         e.currentTarget.setPointerCapture(e.pointerId);
         setActive(true);
         const move = (ev: PointerEvent) => {
-          document.documentElement.style.setProperty('--explorer-width', `${clamp(width - (ev.clientX - start))}px`);
+          document.documentElement.style.setProperty(
+            '--explorer-width',
+            `${clamp(width - (ev.clientX - start))}px`,
+          );
         };
         const up = (ev: PointerEvent) => {
           setActive(false);

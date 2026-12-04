@@ -218,7 +218,12 @@ export interface HostInvoke {
   /** A file, or a folder with everything under it (to fetch it). */
   'fs:walk': (path: string) => FsWalk;
   /** Part of a file (base64, at most 1 MiB); throws 'changed' when it isn't the file `expect` describes. */
-  'fs:read': (path: string, offset: number, length: number, expect?: { size: number; mtimeMs: number }) => string;
+  'fs:read': (
+    path: string,
+    offset: number,
+    length: number,
+    expect?: { size: number; mtimeMs: number },
+  ) => string;
   /** Bytes free on the disk of a folder (-1: unknown). */
   'fs:free': (dir: string) => number;
   /**

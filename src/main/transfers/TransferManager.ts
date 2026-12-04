@@ -2,13 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { chmod, copyFile, mkdir, open, rename, rm, statfs, utimes, type FileHandle } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import type {
-  ConflictChoice,
-  FsWalk,
-  Transfer,
-  TransferPlan,
-  UploadDest,
-} from '@shared/files';
+import type { ConflictChoice, FsWalk, Transfer, TransferPlan, UploadDest } from '@shared/files';
 import { hostJoin, nameSet, safeLocalName, uniqueName, validName } from '@shared/files';
 import type { HostInvoke } from '@shared/ipc';
 import { walkTree } from '../../host/fs/FsService';
@@ -157,7 +151,9 @@ export class TransferManager {
   /** Sending items of this computer into a folder of the host. */
   async planUpload(sources: string[], destDir: string): Promise<TransferPlan> {
     this.forgetOldPlans();
-    const list = (Array.isArray(sources) ? sources : []).filter((p) => typeof p === 'string' && p).slice(0, 1000);
+    const list = (Array.isArray(sources) ? sources : [])
+      .filter((p) => typeof p === 'string' && p)
+      .slice(0, 1000);
     const view = emptyPlan('upload', String(destDir ?? ''));
     if (list.length === 0 || typeof destDir !== 'string' || !destDir) return { ...view, error: 'invalid' };
     const walks: FsWalk[] = [];
@@ -215,7 +211,14 @@ export class TransferManager {
         names.add(n);
         const destParts = [...parentDest, n];
         if (e.dir) destOf.set(e.rel, destParts);
-        children.push({ srcRel: e.rel, destParts, dir: e.dir, size: e.size, mtimeMs: e.mtimeMs, mode: e.mode });
+        children.push({
+          srcRel: e.rel,
+          destParts,
+          dir: e.dir,
+          size: e.size,
+          mtimeMs: e.mtimeMs,
+          mode: e.mode,
+        });
       }
       for (const s of w.skipped) if (view.skipped.length < 200) view.skipped.push(`${w.name}/${s.rel}`);
       return { src: w.path, name, dir: w.dir, size: w.size, mtimeMs: w.mtimeMs, mode: w.mode, children };
@@ -302,7 +305,9 @@ export class TransferManager {
           continue;
         }
         const out =
-          r.t.kind === 'download' ? await this.downloadItem(r, it, choice) : await this.uploadItem(r, it, choice);
+          r.t.kind === 'download'
+            ? await this.downloadItem(r, it, choice)
+            : await this.uploadItem(r, it, choice);
         if (out) results.push(out);
       }
       r.t.result = items.length === 1 ? (results[0] ?? null) : r.t.dest;
@@ -350,7 +355,11 @@ export class TransferManager {
 
   // ───────────── Downloads (host → this computer) ─────────────
 
-  private async downloadItem(r: Running, it: PlanItem, choice: ConflictChoice | 'new'): Promise<string | null> {
+  private async downloadItem(
+    r: Running,
+    it: PlanItem,
+    choice: ConflictChoice | 'new',
+  ): Promise<string | null> {
     const dest = r.t.dest;
     await mkdir(dest, { recursive: true });
     let name = it.name;
@@ -554,7 +563,11 @@ export class TransferManager {
     mode: UploadDest['mode'],
   ): Promise<string> {
     let target = join(dir, name);
-    if (mode === 'keep-both') target = join(dir, uniqueName(name, (n) => existsSync(join(dir, n))));
+    if (mode === 'keep-both')
+      target = join(
+        dir,
+        uniqueName(name, (n) => existsSync(join(dir, n))),
+      );
     else if (mode === 'new' && existsSync(target)) throw new Error('exists');
     const part = join(dir, `.${name.slice(0, 80)}.atelier-part-${randomBytes(4).toString('hex')}`);
     try {
@@ -574,7 +587,10 @@ export class TransferManager {
 }
 
 /** Runs `step` over a file's chunks, a few at a time (each knows its offset: the order they finish in is free). */
-async function pipeline(size: number, step: (offset: number, length: number) => Promise<void>): Promise<void> {
+async function pipeline(
+  size: number,
+  step: (offset: number, length: number) => Promise<void>,
+): Promise<void> {
   let next = 0;
   let failed: unknown = null;
   const worker = async () => {
@@ -589,7 +605,9 @@ async function pipeline(size: number, step: (offset: number, length: number) => 
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(IN_FLIGHT, Math.max(1, Math.ceil(size / CHUNK))) }, worker));
+  await Promise.all(
+    Array.from({ length: Math.min(IN_FLIGHT, Math.max(1, Math.ceil(size / CHUNK))) }, worker),
+  );
   if (failed) throw failed;
 }
 

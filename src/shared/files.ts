@@ -33,8 +33,7 @@ export interface FsListing {
 export type MkdirResult = { ok: true; path: string } | { ok: false; error: 'exists' | 'invalid' | 'denied' };
 
 export type RenameResult =
-  | { ok: true; path: string }
-  | { ok: false; error: 'exists' | 'invalid' | 'denied' | 'busy' | 'missing' };
+  { ok: true; path: string } | { ok: false; error: 'exists' | 'invalid' | 'denied' | 'busy' | 'missing' };
 
 export interface DeleteResult {
   path: string;
@@ -144,7 +143,9 @@ export const validFolderName = validName;
 /** A name as that platform can store it: what it refuses becomes '_' (a Linux "a:b" is "a_b" on Windows). */
 export function safeLocalName(name: string, platform: string): string {
   let n = [...name]
-    .map((c) => (c.charCodeAt(0) < 32 || c === '/' || (platform === 'win32' && WIN_BAD.includes(c)) ? '_' : c))
+    .map((c) =>
+      c.charCodeAt(0) < 32 || c === '/' || (platform === 'win32' && WIN_BAD.includes(c)) ? '_' : c,
+    )
     .join('');
   if (platform === 'win32') {
     n = n.replace(/[. ]+$/, '');
@@ -174,7 +175,10 @@ export function uniqueName(name: string, taken: (n: string) => boolean, dir = fa
 }
 
 /** A set of names as a folder of that platform compares them (Windows ignores case). */
-export function nameSet(platform: string, names: Iterable<string> = []): {
+export function nameSet(
+  platform: string,
+  names: Iterable<string> = [],
+): {
   has: (n: string) => boolean;
   add: (n: string) => void;
 } {

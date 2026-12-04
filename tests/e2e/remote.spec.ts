@@ -162,7 +162,9 @@ test('connect to another Atelier, work on its terminals, come back to this one',
   const ask = B.page.getByRole('alertdialog');
   await expect(ask).toContainText('readme.txt');
   await ask.getByRole('button', { name: /Mantener ambos|Keep both/ }).click();
-  await expect.poll(() => existsSync(join(downloadsB, 'host-proj', 'readme (1).txt')), { timeout: 30_000 }).toBe(true);
+  await expect
+    .poll(() => existsSync(join(downloadsB, 'host-proj', 'readme (1).txt')), { timeout: 30_000 })
+    .toBe(true);
 
   // A folder of B sent into A's project (what a drop on the panel does).
   const pkg = join(base, 'pkg-from-B');
@@ -174,7 +176,9 @@ test('connect to another Atelier, work on its terminals, come back to this one',
   )) as { planId: string; conflicts: number[]; files: number };
   expect(plan).toMatchObject({ conflicts: [], files: 1 });
   await B.page.evaluate((id) => window.atelier.invoke('files:start', id, {}), plan.planId);
-  await expect.poll(() => existsSync(join(projA, 'pkg-from-B', 'inner', 'deep.txt')), { timeout: 30_000 }).toBe(true);
+  await expect
+    .poll(() => existsSync(join(projA, 'pkg-from-B', 'inner', 'deep.txt')), { timeout: 30_000 })
+    .toBe(true);
   await expect(row('pkg-from-B')).toBeVisible({ timeout: 15_000 }); // listed again once it ended
 
   // Rename (F2) and delete (Supr) on A, from B.
@@ -193,7 +197,9 @@ test('connect to another Atelier, work on its terminals, come back to this one',
   await expect.poll(() => existsSync(join(projA, 'leeme.txt')), { timeout: 15_000 }).toBe(false);
   await expect(row('leeme.txt')).toHaveCount(0);
   // The project's own folder can't be deleted from the explorer.
-  const refused = (await B.page.evaluate((p) => window.atelier.invoke('fs:delete', [p]), projA)) as { error?: string }[];
+  const refused = (await B.page.evaluate((p) => window.atelier.invoke('fs:delete', [p]), projA)) as {
+    error?: string;
+  }[];
   expect(refused[0]!.error).toBe('protected');
   await B.page.getByRole('button', { name: /Archivos del host|The host's files/ }).click();
 

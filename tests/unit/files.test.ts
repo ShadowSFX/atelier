@@ -182,7 +182,15 @@ describe('FsService for the explorer', () => {
     mkdirSync(join(dir, 'del', 'inner'), { recursive: true });
     writeFileSync(join(dir, 'del', 'inner', 'f'), 'x');
     const r = await fs.remove([join(dir, 'del'), project, dir, '/', homedir(), join(dir, 'nope'), 'rel']);
-    expect(r.map((x) => x.error ?? 'ok')).toEqual(['ok', 'protected', 'protected', 'protected', 'protected', 'missing', 'invalid']);
+    expect(r.map((x) => x.error ?? 'ok')).toEqual([
+      'ok',
+      'protected',
+      'protected',
+      'protected',
+      'protected',
+      'missing',
+      'invalid',
+    ]);
     expect(existsSync(join(dir, 'del'))).toBe(false);
     expect(existsSync(join(project, 'src'))).toBe(true);
     // Inside a project is fine.
@@ -203,7 +211,11 @@ describe('FsService for the explorer', () => {
     symlinkSync(w, join(w, 'sub', 'loop'));
     const r = await fs.walk(w);
     expect(r.dir).toBe(true);
-    expect(r.entries.map((e) => `${e.rel}:${e.size}`).sort()).toEqual(['one.txt:1', 'sub/two.txt:2', 'sub:0']);
+    expect(r.entries.map((e) => `${e.rel}:${e.size}`).sort()).toEqual([
+      'one.txt:1',
+      'sub/two.txt:2',
+      'sub:0',
+    ]);
     expect(r.skipped).toEqual([{ rel: 'sub/loop', reason: 'link' }]);
     const one = await fs.walk(join(w, 'one.txt'));
     expect(one).toMatchObject({ dir: false, size: 1, name: 'one.txt' });

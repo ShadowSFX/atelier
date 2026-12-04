@@ -66,14 +66,18 @@ export function toggleExplorer(open?: boolean): void {
 }
 
 /** Expanded folders and root per project, kept while the window lives (switching projects comes back to them). */
-const memory = new Map<string, { root: string; rootKind: 'project' | 'other'; expanded: Record<string, true> }>();
+const memory = new Map<
+  string,
+  { root: string; rootKind: 'project' | 'other'; expanded: Record<string, true> }
+>();
 
 /** The root follows the active project (unless the user took it elsewhere in this project). */
 export function followProject(force = false): void {
   const p = activeProject();
   const st = useExplorer.getState();
   if (!force && p?.id === st.projectId) return;
-  if (st.projectId && st.root) memory.set(st.projectId, { root: st.root, rootKind: st.rootKind, expanded: st.expanded });
+  if (st.projectId && st.root)
+    memory.set(st.projectId, { root: st.root, rootKind: st.rootKind, expanded: st.expanded });
   if (!p) {
     useExplorer.setState({
       projectId: null,
@@ -141,7 +145,13 @@ export async function loadDir(path: string): Promise<void> {
     });
   } catch {
     // Reconnecting: the folder stays as it was.
-    l = useExplorer.getState().listings[path] ?? { path, parent: null, entries: [], truncated: false, error: 'denied' };
+    l = useExplorer.getState().listings[path] ?? {
+      path,
+      parent: null,
+      entries: [],
+      truncated: false,
+      error: 'denied',
+    };
   }
   if (generation.get(path) !== gen) return;
   useExplorer.setState((s) => {
@@ -236,7 +246,9 @@ export function startDragOut(e: FsEntry): boolean {
   dragging = { path: e.path, name: e.name, at: Date.now() };
   const native = !isRemote() || (!e.dir && !!useExplorer.getState().dragReady[dragKey(e)]);
   if (native)
-    void api.invoke('files:drag-out', { path: e.path, size: e.size ?? 0, mtimeMs: e.mtimeMs ?? 0 }).catch(() => false);
+    void api
+      .invoke('files:drag-out', { path: e.path, size: e.size ?? 0, mtimeMs: e.mtimeMs ?? 0 })
+      .catch(() => false);
   return native;
 }
 
@@ -244,7 +256,9 @@ export function startDragOut(e: FsEntry): boolean {
 export function dragEndedOutside(e: FsEntry): void {
   dragging = null;
   if (!isRemote()) return;
-  toast(t(e.dir || (e.size ?? 0) > DRAG_PREFETCH_MAX ? 'explorer.dragTooBig' : 'explorer.dragFetching', e.name));
+  toast(
+    t(e.dir || (e.size ?? 0) > DRAG_PREFETCH_MAX ? 'explorer.dragTooBig' : 'explorer.dragFetching', e.name),
+  );
   void download([e.path]);
 }
 
@@ -468,7 +482,10 @@ export async function deleteEntries(paths: string[]): Promise<void> {
   const parents = new Set(paths.map(parentOf).filter((p): p is string => !!p));
   const results = await api.invoke('fs:delete', paths);
   for (const r of results.filter((x) => !x.ok))
-    toast(t('explorer.notDeleted', hostBasename(host.platform, r.path), errorText(r.error ?? 'denied')), 'error');
+    toast(
+      t('explorer.notDeleted', hostBasename(host.platform, r.path), errorText(r.error ?? 'denied')),
+      'error',
+    );
   if (results.some((r) => r.ok)) toast(t('explorer.deleted'), 'success');
   useExplorer.setState((s) => ({ selected: s.selected.filter((p) => !paths.includes(p)) }));
   await Promise.all([...parents].map((p) => loadDir(p)));

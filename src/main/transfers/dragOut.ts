@@ -32,7 +32,11 @@ export class DragCache {
   private gen = 0;
 
   constructor(
-    private readonly fetch: (src: string, target: string, meta: { size: number; mtimeMs: number }) => Promise<void>,
+    private readonly fetch: (
+      src: string,
+      target: string,
+      meta: { size: number; mtimeMs: number },
+    ) => Promise<void>,
     private readonly hostName: (path: string) => string,
   ) {}
 
@@ -53,7 +57,11 @@ export class DragCache {
     if (this.files.has(key)) return Promise.resolve(true);
     const pending = this.pending.get(key);
     if (pending) return pending;
-    const target = join(this.dir, randomBytes(4).toString('hex'), safeLocalName(this.hostName(r.path), process.platform));
+    const target = join(
+      this.dir,
+      randomBytes(4).toString('hex'),
+      safeLocalName(this.hostName(r.path), process.platform),
+    );
     const gen = this.gen;
     const job = mkdir(join(target, '..'), { recursive: true })
       .then(() => this.fetch(r.path, target, { size: r.size, mtimeMs: r.mtimeMs }))

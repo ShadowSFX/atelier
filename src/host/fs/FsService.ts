@@ -235,8 +235,19 @@ export class FsService {
    * Part of a file, base64 (stateless: nothing stays open between reads). Throws 'changed' when the file isn't the
    * one the transfer started with (its size or last change differ), 'missing' or 'denied'.
    */
-  async read(path: string, offset: number, length: number, expect?: { size: number; mtimeMs: number }): Promise<string> {
-    if (!absolute(path) || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0)
+  async read(
+    path: string,
+    offset: number,
+    length: number,
+    expect?: { size: number; mtimeMs: number },
+  ): Promise<string> {
+    if (
+      !absolute(path) ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      !Number.isSafeInteger(length) ||
+      length < 0
+    )
       throw new Error('invalid');
     let f: FileHandle;
     try {
@@ -285,7 +296,8 @@ export class FsService {
     if (this.uploads.size >= UPLOAD_MAX_OPEN) throw new Error('too many uploads');
     const id = randomBytes(8).toString('hex');
     if (dest) {
-      if (!absolute(dest.dir) || !['new', 'replace', 'keep-both'].includes(dest.mode)) throw new Error('invalid');
+      if (!absolute(dest.dir) || !['new', 'replace', 'keep-both'].includes(dest.mode))
+        throw new Error('invalid');
       if (!validName(name, process.platform)) throw new Error('invalid name');
       const dir = resolve(dest.dir);
       if (!isDir(dir)) throw new Error('missing');
@@ -364,7 +376,11 @@ export class FsService {
     const { dir, name, mode, mtimeMs, perm } = u.dest;
     let target = join(dir, name);
     try {
-      if (mode === 'keep-both') target = join(dir, uniqueName(name, (n) => existsSync(join(dir, n))));
+      if (mode === 'keep-both')
+        target = join(
+          dir,
+          uniqueName(name, (n) => existsSync(join(dir, n))),
+        );
       else if (existsSync(target)) {
         if (mode === 'new') throw new Error('exists');
         // A file doesn't replace a folder (rename would fail, or worse on some systems).
@@ -463,7 +479,11 @@ export async function walkTree(path: string): Promise<FsWalk> {
     // The item itself is followed (a link chosen on its own is sent with what it points to).
     s = await stat(root);
   } catch (err) {
-    return { ...base, path: root, error: (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'denied' };
+    return {
+      ...base,
+      path: root,
+      error: (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'denied',
+    };
   }
   const top = {
     ...base,
