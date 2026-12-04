@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { shiftEnterInput } from '@shared/terminalKeys';
 
-const key = (k: string, mods: Partial<Record<'shiftKey' | 'ctrlKey' | 'altKey' | 'metaKey', boolean>> = {}) => ({
+const key = (
+  k: string,
+  mods: Partial<Record<'shiftKey' | 'ctrlKey' | 'altKey' | 'metaKey', boolean>> = {},
+) => ({
   key: k,
   shiftKey: false,
   ctrlKey: false,

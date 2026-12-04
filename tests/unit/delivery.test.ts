@@ -229,7 +229,7 @@ describe('Delivery', () => {
       expect(d.claudeState('a2')).toBe('waiting');
     });
 
-    it('treats an MCP elicitation like a permission prompt', () => {
+    it('an MCP elicitation ends with one key; declining it (Esc) lets Claude go on with its turn', () => {
       const { d } = setup();
       d.hook('a2', 'Notification', 'elicitation_dialog');
       expect(d.claudeState('a2')).toBe('waiting');
@@ -277,6 +277,70 @@ describe('Delivery', () => {
       d.hook('a3', 'Stop');
       d.hook('a3', 'Notification', 'idle_prompt');
       expect(d.claudeState('a3')).toBe('done');
+    });
+
+    it('Esc or Ctrl+C ends a turn at once (Claude sends no Stop for it), late hooks of that turn ignored', () => {
+      const { d, statuses, tick, at } = setup();
+      d.hook('a2', 'UserPromptSubmit');
+      tick(1000);
+      d.userInput('a2', '\x1b');
+      expect(d.claudeState('a2')).toBe('idle');
+      expect(statuses.at(-1)).toEqual({ terminalId: 'a2', state: 'idle', queued: 0 });
+      d.hook('a2', 'PostToolUse', undefined, at() - 10, 'Bash'); // started before the Esc
+      expect(d.claudeState('a2')).toBe('idle');
+      d.userInput('a2', '\r'); // the user sends the next prompt
+      d.hook('a2', 'UserPromptSubmit', undefined, at() + 10);
+      expect(d.claudeState('a2')).toBe('busy');
+      d.userInput('a2', '\x03');
+      expect(d.claudeState('a2')).toBe('idle');
+    });
+
+    it('Ctrl+C on a draft typed while Claude works only clears the draft', () => {
+      const { d } = setup();
+      d.hook('a2', 'UserPromptSubmit');
+      d.userInput('a2', 'next idea');
+      d.userInput('a2', '\x03');
+      expect(d.claudeState('a2')).toBe('busy');
+      d.userInput('a2', '\x03'); // now the box is empty: this one stops the turn
+      expect(d.claudeState('a2')).toBe('idle');
+    });
+
+    it('a prompt interrupted while Claude worked comes back into the input box: no message typed over it', () => {
+      const { d, writes } = setup();
+      d.hook('a2', 'UserPromptSubmit');
+      d.send('A', 'a1', 'a2', 'msg');
+      d.userInput('a2', '\x1b');
+      d.flush('a2');
+      expect(writes).toHaveLength(0);
+      d.userInput('a2', '\x15'); // the user clears it
+      d.flush('a2');
+      expect(writes).toHaveLength(1);
+    });
+
+    it('Esc on a permission prompt, a question or a plan stops the turn; Enter on a permission goes on', () => {
+      const { d } = setup();
+      d.hook('a1', 'PreToolUse', undefined, undefined, 'Bash');
+      d.hook('a1', 'Notification', 'permission_prompt');
+      d.userInput('a1', '\x1b');
+      expect(d.claudeState('a1')).toBe('idle');
+      for (const tool of ['AskUserQuestion', 'ExitPlanMode']) {
+        d.hook('a2', 'PreToolUse', undefined, undefined, tool);
+        d.userInput('a2', '\x1b');
+        expect(d.claudeState('a2')).toBe('idle');
+      }
+      d.hook('a3', 'Notification', 'permission_prompt');
+      d.userInput('a3', '\r');
+      expect(d.claudeState('a3')).toBe('busy');
+    });
+
+    it('Esc changes nothing in an idle session', () => {
+      const { d, statuses } = setup();
+      d.hook('a2', 'SessionStart');
+      const before = statuses.length;
+      d.userInput('a2', '\x1b');
+      d.userInput('a2', '\x03');
+      expect(d.claudeState('a2')).toBe('idle');
+      expect(statuses).toHaveLength(before);
     });
 
     it('types messages into a finished session like an idle one', () => {

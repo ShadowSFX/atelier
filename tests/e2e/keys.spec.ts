@@ -18,7 +18,7 @@ mkdirSync(project);
 // Prints every chunk it reads from a raw stdin as [hex]; Ctrl+C ends it.
 writeFileSync(
   join(project, 'keys.cjs'),
-  "process.stdin.setRawMode(true);\n" +
+  'process.stdin.setRawMode(true);\n' +
     "process.stdin.on('data', (d) => {\n" +
     "  const h = d.toString('hex');\n" +
     "  process.stdout.write('[' + h + ']\\r\\n');\n" +
@@ -93,7 +93,10 @@ test('Shift+Enter types ESC+CR only in a Claude session that takes input', async
 });
 
 test('in a real Claude Code session, Shift+Enter starts a new line instead of sending', async () => {
-  test.skip(!process.env.ATELIER_E2E_CLAUDE, 'set ATELIER_E2E_CLAUDE=1 to run against a real Claude Code session');
+  test.skip(
+    !process.env.ATELIER_E2E_CLAUDE,
+    'set ATELIER_E2E_CLAUDE=1 to run against a real Claude Code session',
+  );
   test.setTimeout(180_000);
   const { app, page, id } = await launch('profile-claude');
   await page.keyboard.type('claude', { delay: 5 });

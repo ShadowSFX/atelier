@@ -154,9 +154,25 @@ export class Delivery {
       this.publish(terminalId);
     }
     if (CLEARS_LINE.test(data)) {
+      const draft = s.typed;
       s.typed = false;
-      // Answering a permission prompt (Enter, Esc) lets Claude go on. A question or a plan approval may take
-      // several keys: its PostToolUse hook says when it is answered.
+      // Esc (or Ctrl+C on an empty input box, which otherwise clears it) stops a turn, or declines a permission, a
+      // question or a plan, which stops it too. Claude sends no Stop for that, so nothing else would end
+      // `busy`/`waiting`. Declining an MCP form is the exception: the tool gets the refusal and Claude goes on.
+      const form = s.claude === 'waiting' && s.waitFor === 'permission' && s.ask === 'question';
+      const stops = data === '\x1b' || (data === '\x03' && !draft);
+      if (stops && (s.claude === 'busy' || s.claude === 'waiting') && !form) {
+        // A prompt stopped while Claude worked comes back into the input box: no message may be typed over it.
+        s.typed = s.claude === 'busy';
+        s.claude = 'idle';
+        s.waitFor = null;
+        s.ask = null;
+        s.lastHookAt = Math.max(s.lastHookAt, this.deps.now()); // hooks of the stopped turn that arrive late
+        this.publish(terminalId);
+        return;
+      }
+      // Answering a permission prompt (Enter) or a form (Enter, Esc) lets Claude go on. A question or a plan
+      // approval may take several keys: its PostToolUse hook says when it is answered.
       if (s.claude === 'waiting' && s.waitFor === 'permission') {
         s.claude = 'busy';
         s.waitFor = null;
