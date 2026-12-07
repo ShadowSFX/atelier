@@ -164,6 +164,8 @@ export function TitleBar() {
   const activeId = useWorkspace((w) => w.activeProjectId);
   const library = useLibraryView((v) => v.open);
   const explorerOpen = useApp((a) => a.settings.explorerOpen);
+  const remote = useApp((a) => a.host.remote);
+  const active = projects.find((p) => p.id === activeId);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
 
   const onDrop = (e: React.DragEvent) => {
@@ -257,6 +259,12 @@ export function TitleBar() {
       </button>
       <div className={s.tools}>
         <HostChip />
+        {/* This computer's file manager: only when the window shows this computer's host. */}
+        {!library && !remote && active && (
+          <IconButton label={t('projects.reveal')} onClick={() => revealFolder(active.path)}>
+            <FolderOpen16Regular />
+          </IconButton>
+        )}
         {!library && (
           <IconButton label={t('explorer.toggle')} on={explorerOpen} onClick={() => toggleExplorer()}>
             <PanelRight16Regular />

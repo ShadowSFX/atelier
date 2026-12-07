@@ -311,7 +311,8 @@ export interface ClientInvoke {
   'clipboard:write-text': (text: string) => void;
   'dialog:pick-folder': (title: string) => string | null;
   'dialog:save-text': (req: { title: string; defaultName: string; text: string }) => boolean;
-  'shell:open-path': (path: string) => void;
+  /** Opens a file or folder with this computer's app for it: '' when it opened, else the system's error. */
+  'shell:open-path': (path: string) => string;
   'shell:open-external': (url: string) => void;
   'shell:beep': () => void;
   /** Repaints the native caption buttons (title bar overlay) for the app theme. */

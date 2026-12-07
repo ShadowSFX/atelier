@@ -387,7 +387,9 @@ async function main(): Promise<void> {
     writeFileSync(r.filePath, text, 'utf8');
     return true;
   });
-  handle('shell:open-path', (path) => void shell.openPath(path));
+  handle('shell:open-path', (path) =>
+    typeof path === 'string' && path ? shell.openPath(path) : Promise.resolve('invalid path'),
+  );
   handle('shell:open-external', (url) => {
     if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
   });

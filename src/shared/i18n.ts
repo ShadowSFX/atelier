@@ -15,6 +15,7 @@ export const STRINGS = {
   'projects.rename': ['Cambiar nombre', 'Rename'],
   'projects.color': ['Color', 'Color'],
   'projects.reveal': ['Abrir carpeta', 'Open folder'],
+  'projects.revealFailed': ['No se pudo abrir la carpeta {0}', 'Could not open the folder {0}'],
   'projects.close': ['Cerrar proyecto', 'Close project'],
   'projects.closeConfirm': ['¿Cerrar «{0}» ({1} terminales)?', 'Close "{0}" ({1} terminals)?'],
   'projects.missing': ['La carpeta del proyecto no existe: {0}', "The project folder doesn't exist: {0}"],

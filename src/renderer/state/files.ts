@@ -57,6 +57,12 @@ export async function filesToHost(paths: string[]): Promise<string[]> {
  * this screen) its folders in the picker, starting there.
  */
 export function revealFolder(path: string): void {
-  if (!useApp.getState().host.remote) return void api.invoke('shell:open-path', path);
+  if (!useApp.getState().host.remote) {
+    void api
+      .invoke('shell:open-path', path)
+      .catch(() => 'failed')
+      .then((error) => error && toast(t('projects.revealFailed', path), 'error'));
+    return;
+  }
   void pickHostFolder(useApp.getState().host.name, path);
 }
