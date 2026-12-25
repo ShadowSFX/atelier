@@ -799,9 +799,33 @@ export const STRINGS = {
   'move.cancel': ['Cancelar movimiento', 'Cancel move'],
   'move.background': ['Seguir en segundo plano', 'Keep going in the background'],
   'move.runningNote': [
-    'Puedes cerrar esta ventana; el avance se ve en la tarjeta.',
-    'You can close this window; the card shows the progress.',
+    'Puedes cerrar esta ventana: el avance se ve en la tarjeta, en la pestaña del proyecto y en el botón de la biblioteca.',
+    "You can close this window: the project's card, its tab and the library button show the progress.",
   ],
+  'move.retry': ['Reintentar', 'Retry'],
+  'move.details': ['Ver progreso', 'Show progress'],
+  'move.dismiss': ['Descartar', 'Dismiss'],
+  'move.tryAgain': ['Intentar de nuevo', 'Try again'],
+  'move.blockedCopy': [
+    'La copia está hecha y comprobada, pero Windows no deja retirar la carpeta original porque un programa tiene archivos abiertos en ella. Ciérralo y pulsa Reintentar: la copia se conserva.',
+    "The copy is made and checked, but Windows won't let the original folder go because a program has files open in it. Close it and press Retry: the copy is kept.",
+  ],
+  'move.blockedRename': [
+    'Windows no deja mover la carpeta porque un programa tiene archivos abiertos en ella. Ciérralo y pulsa Reintentar.',
+    "Windows won't move the folder because a program has files open in it. Close it and press Retry.",
+  ],
+  'move.blockedLooking': ['Buscando qué programa es…', 'Looking for the program…'],
+  'move.blockedBy': ['Programas que la usan: {0}.', 'Programs using it: {0}.'],
+  'move.blockedUnknown': [
+    'No se sabe qué programa es: puede ser una terminal o una ventana del Explorador abierta en la carpeta, un editor o el antivirus.',
+    "Which program it is isn't known: a terminal or an Explorer window open in the folder, an editor or the antivirus.",
+  ],
+  'move.blockedToast': [
+    '«{0}» está esperando: un programa está usando la carpeta',
+    '"{0}" is waiting: a program is using its folder',
+  ],
+  'move.lastFailed': ['El último intento no salió: {0}', 'The last attempt failed: {0}'],
+  'move.libraryTip': ['Moviendo «{0}»: {1}', 'Moving "{0}": {1}'],
   'move.terminals': [
     'Estas {0} terminales se detienen y vuelven a abrir en la nueva ubicación (con su historial y sus sesiones de Claude):',
     'These {0} terminals stop and start again in the new place (with their history and Claude sessions):',
@@ -878,6 +902,7 @@ export const STRINGS = {
   'move.pMoving': ['Moviendo la carpeta…', 'Moving the folder…'],
   'move.pCopying': ['Copiando al otro disco…', 'Copying to the other drive…'],
   'move.pVerifying': ['Comprobando la copia…', 'Checking the copy…'],
+  'move.pBlocked': ['Esperando: la carpeta está en uso', 'Waiting: the folder is in use'],
   'move.pClaude': ['Moviendo los datos de Claude…', "Moving Claude's data…"],
   'move.pGit': ['Reparando los worktrees de git…', 'Repairing the git worktrees…'],
   'move.pRestarting': [

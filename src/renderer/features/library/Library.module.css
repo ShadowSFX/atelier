@@ -497,6 +497,62 @@ button.chip:hover {
   background: var(--accent);
   transition: width 200ms;
 }
+.moveBarWarn > span {
+  background: var(--warn);
+}
+/* A move in words, in place of the description. */
+.moveLine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--accent-text);
+  font-size: var(--fs-caption);
+  line-height: 19px;
+}
+.moveLine > svg {
+  flex: none;
+}
+.moveLineWarn > svg {
+  color: var(--warn);
+}
+.moveLineDanger {
+  color: var(--fg-1);
+}
+.moveLineDanger > svg {
+  color: var(--danger);
+}
+.moveLineWarn {
+  color: var(--fg-1);
+}
+.moveText {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.row .moveText {
+  -webkit-line-clamp: 1;
+}
+.moveLink {
+  flex: none;
+  padding: 0 4px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  cursor: pointer;
+}
+.moveLink:hover {
+  text-decoration: underline;
+}
+.moveLink:focus-visible {
+  outline: 2px solid var(--accent);
+}
 .moveIndeterminate > span {
   width: 30% !important;
   animation: slide 1.2s ease-in-out infinite;
@@ -805,6 +861,9 @@ button.chip:hover {
   height: 100%;
   background: var(--accent);
   transition: width 200ms;
+}
+.progressWarn > span {
+  background: var(--warn);
 }
 .phase {
   display: flex;

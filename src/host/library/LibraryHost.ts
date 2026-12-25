@@ -70,6 +70,8 @@ export type LibraryChannels = Pick<
   | 'move:plan'
   | 'move:start'
   | 'move:cancel'
+  | 'move:retry'
+  | 'move:current'
   | 'move:suspended'
   | 'move:applied'
 >;
@@ -196,6 +198,8 @@ export async function startLibrary(w: LibraryWiring): Promise<{
     'move:plan': (entryId, destination) => mover.plan(entryId, destination),
     'move:start': (planId, wait) => mover.start(planId, wait === true),
     'move:cancel': (id) => mover.cancel(id),
+    'move:retry': (id) => mover.retry(id),
+    'move:current': () => mover.progress(),
     'move:suspended': (id) => mover.ack(id, 'suspended'),
     'move:applied': (id) => mover.ack(id, 'applied'),
   };

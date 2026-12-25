@@ -19,7 +19,17 @@ import { cx, IconButton } from '../../components/Button';
 import { CLAUDE_LABEL, ClaudeGlyph } from '../../components/ClaudeGlyph';
 import { Logo } from '../../components/Logo';
 import { LIBRARY_DRAG } from '../library/ProjectCard';
-import { openLibrary, toggleLibrary, useLibraryView } from '../../state/library';
+import {
+  activeMove,
+  moveError,
+  moveFraction,
+  moveStatusText,
+  openLibrary,
+  toggleLibrary,
+  useLibrary,
+  useLibraryView,
+  useMoves,
+} from '../../state/library';
 import { ColorSwatches } from '../../components/Overlays';
 import { api } from '../../lib/api';
 import { openMenu, promptDialog, t, useApp, useT } from '../../state/app';
@@ -86,6 +96,30 @@ function useClaudeState(p: Project): ProjectClaudeState | null {
   return useRuntime((st) => projectClaudeState(p.terminals.map((x) => st.claude[x.id]?.state)));
 }
 
+/** A move of the project on its tab: a bar along the bottom edge (amber while it waits, red once it failed). */
+function TabMove({ id }: { id: string }) {
+  const p = useMoves((m) => m[id]);
+  if (!p || p.phase === 'done' || p.phase === 'cancelled') return null;
+  const fraction = moveFraction(p);
+  const kind = p.phase === 'failed' ? s.moveFailed : p.phase === 'blocked' ? s.moveBlocked : undefined;
+  return (
+    <span
+      className={cx(s.moveBar, fraction === null && !kind && s.moveIndeterminate, kind)}
+      aria-hidden="true"
+    >
+      <span style={{ width: `${(kind ? 1 : (fraction ?? 1)) * 100}%` }} />
+    </span>
+  );
+}
+
+/** The tab's tooltip line for a move of its project. */
+function useMoveTip(id: string): string | null {
+  const p = useMoves((m) => m[id]);
+  useT();
+  if (!p || p.phase === 'done' || p.phase === 'cancelled') return null;
+  return p.phase === 'failed' ? `${t('move.pFailed')}: ${moveError(p.error)}` : moveStatusText(p);
+}
+
 function ProjectTab({
   p,
   active,
@@ -102,12 +136,15 @@ function ProjectTab({
   const tr = useT();
   const activity = useActivity(p, active);
   const claude = useClaudeState(p);
+  const moveTip = useMoveTip(p.id);
   return (
     <div
       role="tab"
       aria-selected={active}
       tabIndex={0}
-      title={claude ? `${p.path}\n${tr('claude.tip', tr(CLAUDE_LABEL[claude]))}` : p.path}
+      title={[p.path, claude ? tr('claude.tip', tr(CLAUDE_LABEL[claude])) : null, moveTip]
+        .filter((x): x is string => !!x)
+        .join('\n')}
       data-claude-state={claude ?? undefined}
       className={cx(s.tab, active && s.active, dropBefore && s.dropBefore)}
       draggable
@@ -154,8 +191,47 @@ function ProjectTab({
       >
         <Dismiss12Regular />
       </IconButton>
+      <TabMove id={p.id} />
     </div>
   );
+}
+
+/** The library button tells about moves from anywhere: a bar while one runs, a red dot once one failed. */
+function LibraryMoves() {
+  const move = useMoves(activeMove);
+  const failed = useMoves((m) => Object.values(m).some((p) => p.phase === 'failed'));
+  if (move) {
+    const fraction = moveFraction(move);
+    const blocked = move.phase === 'blocked';
+    return (
+      <span
+        className={cx(
+          s.moveBar,
+          s.brandBar,
+          fraction === null && !blocked && s.moveIndeterminate,
+          blocked && s.moveBlocked,
+        )}
+        aria-hidden="true"
+      >
+        <span style={{ width: `${(blocked ? 1 : (fraction ?? 1)) * 100}%` }} />
+      </span>
+    );
+  }
+  return failed ? <span className={s.brandDot} aria-hidden="true" /> : null;
+}
+
+function useLibraryTip(): string {
+  const tr = useT();
+  const move = useMoves(activeMove);
+  const failed = useMoves((m) => Object.values(m).find((p) => p.phase === 'failed') ?? null);
+  const name = useLibrary((l) => {
+    const id = (move ?? failed)?.entryId;
+    return l.entries.find((e) => e.id === id)?.name ?? '';
+  });
+  const base = `${tr('library.title')} (Ctrl+Shift+L)`;
+  if (move) return `${base}\n${tr('move.libraryTip', name, moveStatusText(move))}`;
+  if (failed) return `${base}\n${tr('move.failed', name, moveError(failed.error))}`;
+  return base;
 }
 
 export function TitleBar() {
@@ -167,6 +243,7 @@ export function TitleBar() {
   const remote = useApp((a) => a.host.remote);
   const active = projects.find((p) => p.id === activeId);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
+  const libraryTip = useLibraryTip();
 
   const onDrop = (e: React.DragEvent) => {
     const id = e.dataTransfer.getData(PROJECT_DRAG);
@@ -213,12 +290,13 @@ export function TitleBar() {
       <button
         type="button"
         className={cx(s.brand, library && s.brandOn)}
-        title={`${t('library.title')} (Ctrl+Shift+L)`}
+        title={libraryTip}
         aria-label={t('library.title')}
         aria-pressed={library}
         onClick={toggleLibrary}
       >
         <Logo />
+        <LibraryMoves />
       </button>
       <TabStrip activeId={library ? null : activeId} count={projects.length} dragTypes={DRAG_TYPES}>
         {projects.map((p, i) => (

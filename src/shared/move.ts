@@ -57,6 +57,8 @@ export type MovePhase =
   | 'moving'
   | 'copying'
   | 'verifying'
+  /** Windows refuses the rename (a program keeps files open): waits for the user to retry or cancel. */
+  | 'blocked'
   | 'claude'
   | 'git'
   | 'restarting'
@@ -75,6 +77,13 @@ export interface MoveProgress {
   /** failed: what went wrong; done: things that need the user (a part that couldn't be finished). */
   error?: string;
   notes?: string[];
+  /** blocked: the programs that keep files of the folder open (absent: still looking; empty: unknown). */
+  holders?: string[];
+}
+
+/** A move that is over (its progress only reports the outcome). */
+export function moveOver(phase: MovePhase): boolean {
+  return phase === 'done' || phase === 'failed' || phase === 'cancelled';
 }
 
 /** Characters Windows doesn't allow in a file name (and names it reserves). */

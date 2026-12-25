@@ -9,14 +9,33 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import type { StringKey } from '@shared/i18n';
 import { baseName } from '@shared/workspace';
-import { isValidFolderName, joinPath, type MovePlan, type MoveWarning } from '@shared/move';
+import {
+  isValidFolderName,
+  joinPath,
+  moveOver,
+  sameVolume,
+  type MovePlan,
+  type MoveProgress,
+  type MoveWarning,
+} from '@shared/move';
 import { Button, cx } from '../../components/Button';
 import { api } from '../../lib/api';
 import { pickHostFolder } from '../../state/files';
 import { bytes } from '../../lib/format';
 import { useT } from '../../state/app';
 import { CLAUDE_LABEL } from '../../components/ClaudeGlyph';
-import { moveError, op, useLibrary, useLibraryView, useMoves } from '../../state/library';
+import {
+  cancelMove,
+  dismissMove,
+  MOVE_PHASE,
+  moveError,
+  moveFraction,
+  op,
+  retryMove,
+  useLibrary,
+  useLibraryView,
+  useMoves,
+} from '../../state/library';
 import { newId } from '../../state/workspace';
 import { moveDestination } from './LibraryView';
 import s from './Library.module.css';
@@ -40,19 +59,8 @@ const WARNING: Record<MoveWarning, StringKey> = {
   worktrees: 'move.wWorktrees',
   'is-worktree': 'move.wIsWorktree',
 };
-const PHASE: Record<string, StringKey> = {
-  waiting: 'move.pWaiting',
-  stopping: 'move.pStopping',
-  moving: 'move.pMoving',
-  copying: 'move.pCopying',
-  verifying: 'move.pVerifying',
-  claude: 'move.pClaude',
-  git: 'move.pGit',
-  restarting: 'move.pRestarting',
-  done: 'move.pDone',
-  failed: 'move.pFailed',
-  cancelled: 'move.pCancelled',
-};
+/** Phases a move can still be cancelled in (later on the folder may already have moved). */
+const CANCELLABLE = ['waiting', 'stopping', 'copying', 'moving', 'blocked'];
 
 /** Mounted only while open (a fresh state each time). */
 export function MoveDialog() {
@@ -73,11 +81,17 @@ function Dialog({ entryId }: { entryId: string }) {
   const [name, setName] = useState(() => (entry ? baseName(entry.path) : ''));
   const [plan, setPlan] = useState<MovePlan | null>(null);
   const [wait, setWait] = useState(true);
-  const [started, setStarted] = useState<string | null>(null);
+  // The move this dialog shows: one it started, or the one already running when it opened (kept once it ends).
+  const [started, setStarted] = useState<string | null>(() => {
+    const p = useMoves.getState()[entryId];
+    return p && !moveOver(p.phase) ? p.id : null;
+  });
   const [disks, setDisks] = useState(new Map<string, number>());
 
   const close = () => useLibraryView.setState({ moving: null });
   const destination = folder && name.trim() ? joinPath(folder, name.trim()) : null;
+  // Opened again on a project that is moving: the dialog shows that move (no new plan).
+  const moveRuns = !!progress && !moveOver(progress.phase);
 
   useEffect(() => {
     void api
@@ -90,7 +104,7 @@ function Dialog({ entryId }: { entryId: string }) {
 
   // The plan follows the destination (debounced while the name is typed).
   useEffect(() => {
-    if (!destination || started) return;
+    if (!destination || started || moveRuns) return;
     let live = true;
     const timer = setTimeout(() => {
       void api.invoke('move:plan', entryId, destination).then(
@@ -102,7 +116,7 @@ function Dialog({ entryId }: { entryId: string }) {
       live = false;
       clearTimeout(timer);
     };
-  }, [destination, entryId, started]);
+  }, [destination, entryId, started, moveRuns]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
@@ -117,8 +131,15 @@ function Dialog({ entryId }: { entryId: string }) {
   const running = useMemo(() => plan?.terminals.filter((x) => x.busy) ?? [], [plan]);
 
   if (!entry) return null;
-  const mine = progress && progress.id === started ? progress : null;
-  const finished = mine && ['done', 'failed', 'cancelled'].includes(mine.phase);
+  const mine = progress && (progress.id === started || moveRuns) ? progress : null;
+  const finished = !!mine && moveOver(mine.phase);
+  // The last attempt failed (shown above the form until a new move starts).
+  const lastFailure = !mine && progress?.phase === 'failed' ? progress : null;
+  const closeFinished = () => {
+    // Seen here: a failure needs no reminder on the card any more.
+    if (mine?.phase === 'failed') dismissMove(entryId);
+    close();
+  };
 
   const pickOther = async () => {
     const p = await pickHostFolder(tr('move.pickTitle'));
@@ -152,15 +173,15 @@ function Dialog({ entryId }: { entryId: string }) {
           </div>
 
           {mine ? (
-            <Progress
-              plan={plan}
-              phase={mine.phase}
-              bytesDone={mine.bytes}
-              total={mine.totalBytes}
-              error={mine.error}
-            />
+            <Progress p={mine} />
           ) : (
             <>
+              {lastFailure && (
+                <div className={cx(s.notice, s.noticeDanger)}>
+                  <ErrorCircle16Regular />
+                  <span>{tr('move.lastFailed', moveError(lastFailure.error))}</span>
+                </div>
+              )}
               <div className={s.field}>
                 <span className={s.fieldLabel}>{tr('move.to')}</span>
                 <div className={s.choices} role="radiogroup">
@@ -243,13 +264,18 @@ function Dialog({ entryId }: { entryId: string }) {
           </span>
           {mine && !finished ? (
             <>
-              {['waiting', 'stopping', 'copying', 'moving'].includes(mine.phase) && (
-                <Button onClick={() => void api.invoke('move:cancel', mine.id)}>{tr('move.cancel')}</Button>
+              {CANCELLABLE.includes(mine.phase) && (
+                <Button onClick={() => cancelMove(mine.id)}>{tr('move.cancel')}</Button>
               )}
               <Button onClick={close}>{tr('move.background')}</Button>
+              {mine.phase === 'blocked' && (
+                <Button variant="primary" onClick={() => retryMove(mine.id)}>
+                  {tr('move.retry')}
+                </Button>
+              )}
             </>
           ) : finished ? (
-            <Button variant="primary" onClick={close}>
+            <Button variant="primary" onClick={closeFinished}>
               {tr('common.close')}
             </Button>
           ) : (
@@ -355,41 +381,55 @@ function PlanDetails({
   );
 }
 
-function Progress({
-  plan,
-  phase,
-  bytesDone,
-  total,
-  error,
-}: {
-  plan: MovePlan | null;
-  phase: string;
-  bytesDone?: number;
-  total?: number;
-  error?: string;
-}) {
+function Progress({ p }: { p: MoveProgress }) {
   const tr = useT();
-  const fraction = phase === 'copying' && total ? (bytesDone ?? 0) / total : phase === 'done' ? 1 : null;
+  const { phase } = p;
+  const fraction = moveFraction(p);
   return (
     <div className={s.field}>
+      <span className={s.fieldLabel}>{tr('move.to')}</span>
+      <span className={s.pathLine}>{p.destination}</span>
       <span className={s.phase}>
-        <span>{tr(PHASE[phase] ?? 'move.pMoving')}</span>
-        {phase === 'copying' && total ? <span>{`${bytes(bytesDone ?? 0)} / ${bytes(total)}`}</span> : null}
+        <span>{tr(MOVE_PHASE[phase] ?? 'move.pMoving')}</span>
+        {phase === 'copying' && p.totalBytes ? (
+          <span>{`${bytes(p.bytes ?? 0)} / ${bytes(p.totalBytes)}`}</span>
+        ) : null}
       </span>
-      <span className={cx(s.progress)}>
+      <span className={cx(s.progress, phase === 'blocked' && s.progressWarn)}>
         <span
           style={{
-            width: `${Math.round((fraction ?? (phase === 'failed' || phase === 'cancelled' ? 0 : 0.5)) * 100)}%`,
+            width: `${Math.round((fraction ?? (phase === 'failed' || phase === 'cancelled' ? 0 : phase === 'blocked' ? 1 : 0.5)) * 100)}%`,
           }}
         />
       </span>
+      {phase === 'blocked' && <Blocked p={p} />}
       {phase === 'failed' && (
         <div className={cx(s.notice, s.noticeDanger)}>
           <ErrorCircle16Regular />
-          <span>{moveError(error)}</span>
+          <span>{moveError(p.error)}</span>
         </div>
       )}
-      {phase === 'done' && plan && <span className={s.pathLine}>{plan.destination}</span>}
+    </div>
+  );
+}
+
+/** Why a move waits: the folder is in use, by whom (when Windows can tell), and what to do. */
+function Blocked({ p }: { p: MoveProgress }) {
+  const tr = useT();
+  const copied = !sameVolume(p.source, p.destination);
+  return (
+    <div className={cx(s.notice, s.noticeWarn)}>
+      <Warning16Regular />
+      <span>
+        {tr(copied ? 'move.blockedCopy' : 'move.blockedRename')}{' '}
+        {!p.holders ? (
+          tr('move.blockedLooking')
+        ) : p.holders.length > 0 ? (
+          <strong>{tr('move.blockedBy', p.holders.join(', '))}</strong>
+        ) : (
+          tr('move.blockedUnknown')
+        )}
+      </span>
     </div>
   );
 }

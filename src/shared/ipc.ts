@@ -283,6 +283,10 @@ export interface HostInvoke {
   /** Starts a planned move (progress arrives as 'move:progress'). `wait`: until Claude sessions are idle. */
   'move:start': (planId: string, wait: boolean) => boolean;
   'move:cancel': (moveId: string) => void;
+  /** A move waiting on a folder in use ('blocked') tries again. */
+  'move:retry': (moveId: string) => void;
+  /** The move that runs now, as last reported (a view that loads mid-move shows it). */
+  'move:current': () => MoveProgress | null;
   /** The renderer saved the snapshots of the terminals 'move:suspend' named and won't restart them. */
   'move:suspended': (moveId: string) => void;
   /** The renderer rebased its workspace after 'move:committed' (and saved it). */
@@ -440,6 +444,8 @@ export const HOST_INVOKE = {
   'move:plan': true,
   'move:start': true,
   'move:cancel': true,
+  'move:retry': true,
+  'move:current': true,
   'move:suspended': true,
   'move:applied': true,
 } as const satisfies Record<keyof HostInvoke, true>;

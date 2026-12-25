@@ -14,6 +14,7 @@
 
 /* The logo is the library's button: the "home" of every project. */
 .brand {
+  position: relative;
   display: grid;
   place-items: center;
   flex: none;
@@ -32,6 +33,64 @@
 .brandOn:hover {
   border-color: var(--line);
   background: var(--bg-content);
+}
+
+/* A project being moved: a bar along the bottom edge of its tab (and of the library button). */
+.moveBar {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 2px;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: var(--accent-subtle);
+  pointer-events: none;
+}
+.moveBar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 200ms;
+}
+.moveBlocked > span {
+  background: var(--warn);
+}
+.moveFailed > span {
+  background: var(--danger);
+}
+.moveIndeterminate > span {
+  width: 30% !important;
+  animation: move-slide 1.2s ease-in-out infinite;
+}
+@keyframes move-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .moveIndeterminate > span {
+    animation: none;
+    width: 100% !important;
+    opacity: 0.5;
+  }
+}
+.brandBar {
+  left: 8px;
+  right: 8px;
+}
+.brandDot {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+  pointer-events: none;
 }
 
 /* The tabs and, only when they don't fit, an arrow on each side. Shrinks to nothing before the drag gap does. */

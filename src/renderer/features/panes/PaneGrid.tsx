@@ -8,6 +8,7 @@ import {
   SplitVertical16Regular,
   WindowConsole20Regular,
   Globe16Regular,
+  Warning16Regular,
 } from '@fluentui/react-icons';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { MAX_COLUMNS } from '@shared/constants';
@@ -16,7 +17,7 @@ import { Button, cx, IconButton } from '../../components/Button';
 import { api } from '../../lib/api';
 import { shortPath } from '../../lib/format';
 import { useApp, useT } from '../../state/app';
-import { openLibrary, useMoves } from '../../state/library';
+import { moveStatusText, openLibrary, startMove, useMoves } from '../../state/library';
 import { useRuntime } from '../../state/runtime';
 import {
   activeProject,
@@ -85,9 +86,10 @@ function PaneSlot({ project, index, weight }: { project: Project; index: number;
   const home = useApp((st) => st.home);
   const body = useRef<HTMLDivElement>(null);
   const [ctrl, setCtrl] = useState<TerminalController | null>(null);
+  // The terminals are stopped from 'stopping' on: the pane says why, and how far the move is.
   const moving = useMoves((m) => {
     const p = m[project.id];
-    return !!p && !['waiting', 'done', 'failed', 'cancelled'].includes(p.phase);
+    return p && !['waiting', 'done', 'failed', 'cancelled'].includes(p.phase) ? p : null;
   });
   const starting = useRuntime((st) => {
     const rt = st.terminals[column.terminalId];
@@ -144,7 +146,13 @@ function PaneSlot({ project, index, weight }: { project: Project; index: number;
           {ctrl && <SearchBar c={ctrl} />}
           {ctrl && !moving && <ScrollToBottom c={ctrl} />}
           {moving ? (
-            <div className={s.starting}>{t('move.paneMoving')}</div>
+            <div className={cx(s.starting, s.moving)}>
+              <span className={cx(s.movingText, moving.phase === 'blocked' && s.movingWarn)}>
+                {moving.phase === 'blocked' && <Warning16Regular />}
+                {moveStatusText(moving)}
+              </span>
+              <Button onClick={() => startMove(project.id)}>{t('move.details')}</Button>
+            </div>
           ) : (
             starting && <div className={s.starting}>{t('term.starting', term?.name ?? '')}</div>
           )}

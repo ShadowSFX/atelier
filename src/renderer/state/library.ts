@@ -9,7 +9,8 @@ import {
   type LibraryScope,
   type LibrarySort,
 } from '@shared/library';
-import { joinPath, type MoveProgress } from '@shared/move';
+import { joinPath, moveOver, type MovePhase, type MoveProgress } from '@shared/move';
+import type { StringKey } from '@shared/i18n';
 import { api } from '../lib/api';
 import { pickHostFolder } from './files';
 import { restartTerminal } from '../terminal/registry';
@@ -26,7 +27,10 @@ import {
 /** The project library, as main last sent it (main owns it; every change goes through `op`). */
 export const useLibrary = create<Library>(() => EMPTY_LIBRARY);
 
-/** Moves in progress or just finished, by entry id (cards and panes show them). */
+/**
+ * Moves in progress or just finished, by entry id (cards, tabs, panes and the library button show them). A failed
+ * one stays until the user dismisses it or moves the project again; done and cancelled ones leave after a moment.
+ */
 export const useMoves = create<Record<string, MoveProgress>>(() => ({}));
 
 export interface LibraryView {
@@ -108,6 +112,11 @@ export async function loadLibrary(): Promise<void> {
       useLibraryView.setState({ selected: v.selected.filter((id) => ids.has(id)) });
   });
   api.on('move:progress', onMoveProgress);
+  // A move that already runs (the window reloaded, or this view just connected to the host).
+  void api.invoke('move:current').then(
+    (p) => p && !useMoves.getState()[p.entryId] && useMoves.setState({ [p.entryId]: p }),
+    () => undefined,
+  );
   api.on('move:suspend', (moveId, ids) => void onSuspend(moveId, ids));
   api.on('move:committed', (moveId, from, to, ids) => void onCommitted(moveId, from, to, ids));
   api.on('move:aborted', (moveId, ids) => {
@@ -118,6 +127,7 @@ export async function loadLibrary(): Promise<void> {
 }
 
 function onMoveProgress(p: MoveProgress): void {
+  const before = useMoves.getState()[p.entryId];
   useMoves.setState({ [p.entryId]: p });
   const name = entryById(p.entryId)?.name ?? '';
   if (p.phase === 'done') {
@@ -125,14 +135,60 @@ function onMoveProgress(p: MoveProgress): void {
     if (p.notes?.length) toast(p.notes.map((n) => t(noteKey(n))).join(' '), 'info');
   } else if (p.phase === 'failed') toast(t('move.failed', name, moveError(p.error)), 'error');
   else if (p.phase === 'cancelled') toast(t('move.cancelled', name));
-  if (p.phase === 'done' || p.phase === 'failed' || p.phase === 'cancelled')
+  else if (p.phase === 'blocked' && !(before?.id === p.id && before.phase === 'blocked'))
+    toast(t('move.blockedToast', name), 'error');
+  // A failure stays on the card and the tab until dismissed (its toast goes away on its own).
+  if (p.phase === 'done' || p.phase === 'cancelled')
     setTimeout(() => {
-      if (useMoves.getState()[p.entryId] === p) {
-        const next = { ...useMoves.getState() };
-        delete next[p.entryId];
-        useMoves.setState(next, true);
-      }
+      if (useMoves.getState()[p.entryId] === p) dismissMove(p.entryId);
     }, 4000);
+}
+
+export function dismissMove(entryId: string): void {
+  const next = { ...useMoves.getState() };
+  delete next[entryId];
+  useMoves.setState(next, true);
+}
+
+export function retryMove(moveId: string): void {
+  void api.invoke('move:retry', moveId);
+}
+
+export function cancelMove(moveId: string): void {
+  void api.invoke('move:cancel', moveId);
+}
+
+/** The move that runs (not one that is over). */
+export function activeMove(m: Record<string, MoveProgress>): MoveProgress | null {
+  return Object.values(m).find((p) => !moveOver(p.phase)) ?? null;
+}
+
+export const MOVE_PHASE: Record<MovePhase, StringKey> = {
+  waiting: 'move.pWaiting',
+  stopping: 'move.pStopping',
+  moving: 'move.pMoving',
+  copying: 'move.pCopying',
+  verifying: 'move.pVerifying',
+  blocked: 'move.pBlocked',
+  claude: 'move.pClaude',
+  git: 'move.pGit',
+  restarting: 'move.pRestarting',
+  done: 'move.pDone',
+  failed: 'move.pFailed',
+  cancelled: 'move.pCancelled',
+};
+
+/** How far a copy went (0–1), or null when the phase has no measure. */
+export function moveFraction(p: MoveProgress): number | null {
+  if (p.phase === 'copying' && p.totalBytes) return Math.min(1, (p.bytes ?? 0) / p.totalBytes);
+  return p.phase === 'done' ? 1 : null;
+}
+
+/** "Copying to the other drive… 42 %" (the phase, and how far a copy went). */
+export function moveStatusText(p: MoveProgress): string {
+  const f = moveFraction(p);
+  const phase = t(MOVE_PHASE[p.phase] ?? 'move.pMoving');
+  return p.phase === 'copying' && f !== null ? `${phase} ${Math.floor(f * 100)} %` : phase;
 }
 
 function noteKey(n: string) {
@@ -328,7 +384,7 @@ function waitForMove(entryId: string, moveId: string): Promise<MoveProgress> {
   return new Promise((resolve) => {
     const check = (m: Record<string, MoveProgress>) => {
       const p = m[entryId];
-      if (p && p.id === moveId && ['done', 'failed', 'cancelled'].includes(p.phase)) {
+      if (p && p.id === moveId && moveOver(p.phase)) {
         off();
         resolve(p);
       }

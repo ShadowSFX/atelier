@@ -4,7 +4,10 @@ import {
   Branch16Regular,
   Code16Regular,
   DataBarVertical16Regular,
+  Dismiss12Regular,
+  ErrorCircle16Regular,
   Folder16Regular,
+  FolderArrowRight16Regular,
   Games16Regular,
   Globe16Regular,
   Library16Regular,
@@ -12,8 +15,10 @@ import {
   Sparkle16Regular,
   Star16Filled,
   Star16Regular,
+  Warning16Regular,
   Wrench16Regular,
 } from '@fluentui/react-icons';
+import { moveOver } from '@shared/move';
 import { memo, useState, type ReactNode } from 'react';
 import type { StringKey } from '@shared/i18n';
 import { entryDescription, entryStack, type LibraryEntry, type ProjectKind } from '@shared/library';
@@ -22,7 +27,15 @@ import { cx, IconButton } from '../../components/Button';
 import { ClaudeGlyph } from '../../components/ClaudeGlyph';
 import { shortPath } from '../../lib/format';
 import { useApp, useT } from '../../state/app';
-import { setFavorite, useMoves } from '../../state/library';
+import {
+  dismissMove,
+  moveError,
+  moveFraction,
+  moveStatusText,
+  setFavorite,
+  startMove,
+  useMoves,
+} from '../../state/library';
 import { useRuntime } from '../../state/runtime';
 import { useWorkspace } from '../../state/workspace';
 import { projectClaudeState } from '@shared/claude';
@@ -114,11 +127,69 @@ function Badges({ e }: { e: LibraryEntry }) {
 
 function MoveStrip({ id }: { id: string }) {
   const p = useMoves((m) => m[id]);
-  if (!p || ['done', 'failed', 'cancelled'].includes(p.phase)) return null;
-  const fraction = p.phase === 'copying' && p.totalBytes ? (p.bytes ?? 0) / p.totalBytes : null;
+  if (!p || moveOver(p.phase)) return null;
+  const fraction = moveFraction(p);
+  const blocked = p.phase === 'blocked';
   return (
-    <span className={cx(s.moveBar, fraction === null && s.moveIndeterminate)} aria-hidden="true">
+    <span
+      className={cx(
+        s.moveBar,
+        fraction === null && !blocked && s.moveIndeterminate,
+        blocked && s.moveBarWarn,
+      )}
+      aria-hidden="true"
+    >
       <span style={{ width: `${(fraction ?? 1) * 100}%` }} />
+    </span>
+  );
+}
+
+/**
+ * A move of this project, in words, in place of its description: how far it went (with a way to its dialog), why
+ * it waits, or why it failed (until dismissed).
+ */
+function MoveLine({ id, children }: { id: string; children: ReactNode }) {
+  const t = useT();
+  const p = useMoves((m) => m[id]);
+  if (!p) return children;
+  const failed = p.phase === 'failed';
+  const blocked = p.phase === 'blocked';
+  const text = failed ? `${t('move.pFailed')}: ${moveError(p.error)}` : moveStatusText(p);
+  const stop = (ev: React.SyntheticEvent) => ev.stopPropagation();
+  return (
+    <span
+      className={cx(s.moveLine, failed && s.moveLineDanger, blocked && s.moveLineWarn)}
+      role="status"
+      onDoubleClick={stop}
+    >
+      {failed ? <ErrorCircle16Regular /> : blocked ? <Warning16Regular /> : <FolderArrowRight16Regular />}
+      <span className={s.moveText} title={text}>
+        {text}
+      </span>
+      {(failed || !moveOver(p.phase)) && (
+        <button
+          type="button"
+          className={s.moveLink}
+          onClick={(ev) => {
+            stop(ev);
+            startMove(id);
+          }}
+        >
+          {failed ? t('move.tryAgain') : t('move.details')}
+        </button>
+      )}
+      {failed && (
+        <IconButton
+          label={t('move.dismiss')}
+          size="sm"
+          onClick={(ev) => {
+            stop(ev);
+            dismissMove(id);
+          }}
+        >
+          <Dismiss12Regular />
+        </IconButton>
+      )}
     </span>
   );
 }
@@ -253,7 +324,9 @@ export const ProjectCard = memo(function ProjectCard({
           {star}
           <Badges e={e} />
         </span>
-        <Description e={e} t={t} />
+        <MoveLine id={e.id}>
+          <Description e={e} t={t} />
+        </MoveLine>
         {chips}
         <span className={s.rowWhen}>{ago(when, t)}</span>
         <MoveStrip id={e.id} />
@@ -273,7 +346,9 @@ export const ProjectCard = memo(function ProjectCard({
         {star}
         <Badges e={e} />
       </span>
-      <Description e={e} t={t} />
+      <MoveLine id={e.id}>
+        <Description e={e} t={t} />
+      </MoveLine>
       {describing && (
         <span className={s.describing}>
           <Sparkle16Regular fontSize={14} />

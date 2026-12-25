@@ -136,6 +136,24 @@
     opacity: 0;
   }
 }
+/* A move stopped this project's terminals: what it is doing, and its dialog one click away. */
+.moving {
+  align-content: center;
+  gap: 10px;
+  pointer-events: auto;
+}
+.movingText {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-2);
+}
+.movingWarn {
+  color: var(--fg-1);
+}
+.movingWarn > svg {
+  color: var(--warn);
+}
 
 /* ───────────── Drop zones (terminal dragged from the sidebar) ───────────── */
 

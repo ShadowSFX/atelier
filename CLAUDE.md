@@ -105,6 +105,10 @@ desktop, as a systemd service of one account (`atelier-server`, `src/server`, AD
 - Project library: main owns `library.json` (renderer sends `LibraryOp`s); an open tab is a workspace Project with its
   entry's id; a closed tab's terminals live in `entry.remembered` (their snapshots are kept). Moves are driven by main
   (`library/move.ts`, journaled in `move-journal.json`): stop the terminals inside, rename (or copy + verify across
-  drives), then Claude data, git worktrees, rebase and restart. Descriptions are off in throwaway profiles
+  drives), then Claude data, git worktrees, rebase and restart. A folder Windows won't rename (a program keeps files
+  open) never fails the move: it waits in phase `blocked` (copy kept, terminals stopped, the programs named through
+  the Restart Manager, `library/holders.ts`) until `move:retry` or cancel; after a wait a copy is re-measured and made
+  again if the original changed. Progress shows on the card, the tab, the pane and the library button; a failure
+  stays on the card until dismissed. Descriptions are off in throwaway profiles
   (`ATELIER_USER_DATA`) unless `ATELIER_E2E_CLAUDE`.
 - Commit messages: no co-author trailer.

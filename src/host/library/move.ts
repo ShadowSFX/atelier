@@ -20,8 +20,9 @@ import { pathIdentity, type Workspace } from '@shared/workspace';
 import { log } from '../log';
 import { readJson, writeFileAtomic } from '../store/JsonStore';
 import { claudeDirsFor, migrateClaudeDirs, migrateClaudeJson } from './claudeData';
-import { copyTree, treeSize } from './copyTree';
+import { copyTree, treeSize, type TreeSize } from './copyTree';
 import { isWorktree, linkedWorktrees, repairWorktrees } from './git';
+import { folderHolders, type Holder } from './holders';
 import type { LibraryService } from './LibraryService';
 
 /** Retries of a rename while something still holds the folder (a shell exiting, the indexer, an antivirus). */
@@ -51,6 +52,10 @@ export interface MoverDeps {
   suspend: (moveId: string, terminalIds: string[]) => void;
   committed: (moveId: string, oldPath: string, newPath: string, terminalIds: string[]) => void;
   aborted: (moveId: string, terminalIds: string[]) => void;
+  /** The programs keeping files of a folder open (tests replace it). */
+  holders?: (folder: string) => Promise<Holder[]>;
+  /** Waits between rename attempts (tests shorten them). */
+  renameDelaysMs?: number[];
   now?: () => number;
 }
 
@@ -75,6 +80,8 @@ class MoveError extends Error {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const isInUse = (err: unknown) => err instanceof MoveError && err.code === 'in-use';
 
 function exists(p: string): boolean {
   try {
@@ -118,6 +125,10 @@ export class Mover {
   /** Rebases not yet applied by the renderer: its workspace saves are rebased until it acks. */
   private readonly pending: { id: string; from: string; to: string }[] = [];
   private readonly now: () => number;
+  /** The last progress of the move that runs (a view that loads now shows it). */
+  private last: MoveProgress | null = null;
+  /** The blocked move's way on: 'move:retry' calls it. */
+  private retryWaiter: { id: string; token: object; go: () => void } | null = null;
 
   constructor(private readonly d: MoverDeps) {
     this.now = d.now ?? Date.now;
@@ -125,6 +136,16 @@ export class Mover {
 
   busy(): boolean {
     return this.current !== null;
+  }
+
+  /** The move that runs, as last reported (null when none runs). */
+  progress(): MoveProgress | null {
+    return this.current ? this.last : null;
+  }
+
+  /** A blocked move tries again (the user closed the program that kept the folder). */
+  retry(moveId: string): void {
+    if (this.retryWaiter?.id === moveId) this.retryWaiter.go();
   }
 
   /** A workspace the renderer saved before it applied a move: rebased so main's copy never goes back. */
@@ -273,14 +294,127 @@ export class Mover {
 
   private report(plan: MovePlan, phase: MovePhase, extra: Partial<MoveProgress> = {}): void {
     if (this.current?.id === plan.id) this.current.phase = phase;
-    this.d.progress({
+    const p: MoveProgress = {
       id: plan.id,
       entryId: plan.entryId,
       phase,
       source: plan.source,
       destination: plan.destination,
       ...extra,
+    };
+    this.last = p;
+    this.d.progress(p);
+  }
+
+  /**
+   * Windows refused to rename `folder`: something keeps files in it open. The move waits (the copy stays, the
+   * terminals stay stopped) and names the programs, until the user retries ('move:retry') or cancels.
+   */
+  private blocked(plan: MovePlan, folder: string, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.reject(new MoveError('cancelled'));
+    this.report(plan, 'blocked', { error: 'in-use' });
+    const token = {};
+    const waiting = new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        this.retryWaiter = null;
+        reject(new MoveError('cancelled'));
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.retryWaiter = {
+        id: plan.id,
+        token,
+        go: () => {
+          signal.removeEventListener('abort', onAbort);
+          this.retryWaiter = null;
+          resolve();
+        },
+      };
     });
+    void (this.d.holders ?? folderHolders)(folder).then((list) => {
+      const names = [...new Set(list.map((h) => h.name).filter(Boolean))];
+      // Only while this same wait lasts (a retry or a cancel may have come first). Empty: unknown.
+      if (this.retryWaiter?.token === token)
+        this.report(plan, 'blocked', { error: 'in-use', holders: names });
+    });
+    return waiting;
+  }
+
+  /** A rename that waits for the user while the folder is in use (see `blocked`). */
+  private async renameOrWait(
+    plan: MovePlan,
+    from: string,
+    to: string,
+    signal: AbortSignal,
+    phase: MovePhase,
+  ): Promise<void> {
+    for (;;) {
+      try {
+        await this.renameRetrying(from, to, signal);
+        return;
+      } catch (err) {
+        if (signal.aborted) throw new MoveError('cancelled');
+        if (!isInUse(err)) throw err;
+      }
+      await this.blocked(plan, from, signal);
+      this.report(plan, phase);
+    }
+  }
+
+  /**
+   * Puts the copied source aside. When a program keeps it open the move waits; after that wait the source is
+   * measured again: false when it changed meanwhile (the copy is out of date and must be made again).
+   */
+  private async putAside(
+    plan: MovePlan,
+    source: string,
+    trash: string,
+    size: TreeSize,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    for (let waited = false; ; waited = true) {
+      if (waited) {
+        this.report(plan, 'verifying');
+        const now = await treeSize(source, 120_000, this.now);
+        if (!size.partial && !now.partial && (now.files !== size.files || now.bytes !== size.bytes))
+          return false;
+      }
+      try {
+        await this.renameRetrying(source, trash, signal);
+        return true;
+      } catch (err) {
+        if (signal.aborted) throw new MoveError('cancelled');
+        if (!isInUse(err)) throw err;
+      }
+      await this.blocked(plan, source, signal);
+    }
+  }
+
+  /** Copies the source to the destination (which must not exist) and checks the copy. */
+  private async copyChecked(
+    plan: MovePlan,
+    source: string,
+    destination: string,
+    signal: AbortSignal,
+  ): Promise<TreeSize> {
+    const size = await treeSize(source, 60_000, this.now);
+    this.report(plan, 'copying', { bytes: 0, totalBytes: size.bytes });
+    let lastReport = 0;
+    const copied = await copyTree(source, destination, {
+      signal,
+      onProgress: (bytes) => {
+        if (this.now() - lastReport < 250) return;
+        lastReport = this.now();
+        this.report(plan, 'copying', { bytes, totalBytes: size.bytes });
+      },
+    });
+    this.report(plan, 'verifying');
+    const check = await treeSize(destination, 120_000, this.now);
+    if (
+      !size.partial &&
+      (check.files !== size.files || check.bytes !== size.bytes || copied.files !== size.files)
+    )
+      throw new MoveError('verify');
+    return size;
   }
 
   private journal(j: Journal | null): void {
@@ -356,36 +490,25 @@ export class Mover {
         this.journal(j);
         this.report(plan, 'moving');
         try {
-          await this.renameRetrying(source, destination, signal);
+          await this.renameOrWait(plan, source, destination, signal, 'moving');
         } catch (err) {
           if (errCode(err) !== 'EXDEV') throw err;
           mode = 'copy';
         }
       }
       if (mode === 'copy') {
-        const size = await treeSize(source, 60_000, this.now);
         createdDestination = true;
         this.journal({ ...j, mode, createdDestination });
-        this.report(plan, 'copying', { bytes: 0, totalBytes: size.bytes });
-        let lastReport = 0;
-        const copied = await copyTree(source, destination, {
-          signal,
-          onProgress: (bytes) => {
-            if (this.now() - lastReport < 250) return;
-            lastReport = this.now();
-            this.report(plan, 'copying', { bytes, totalBytes: size.bytes });
-          },
-        });
-        this.report(plan, 'verifying');
-        const check = await treeSize(destination, 120_000, this.now);
-        if (
-          !size.partial &&
-          (check.files !== size.files || check.bytes !== size.bytes || copied.files !== size.files)
-        )
-          throw new MoveError('verify');
-        trash = join(dirname(source), '.atelier-trash-' + plan.id + '-' + basename(source));
-        this.journal({ ...j, mode, createdDestination, trash });
-        await this.renameRetrying(source, trash, signal);
+        const aside = join(dirname(source), '.atelier-trash-' + plan.id + '-' + basename(source));
+        for (;;) {
+          const size = await this.copyChecked(plan, source, destination, signal);
+          this.journal({ ...j, mode, createdDestination, trash: aside });
+          if (await this.putAside(plan, source, aside, size, signal)) break;
+          // The source changed while a program kept it open: copied again from scratch.
+          log.info('move: the source changed while it was in use, copying it again', source);
+          await rm(destination, { recursive: true, force: true, maxRetries: 3 });
+        }
+        trash = aside;
       }
     } catch (err) {
       // Nothing moved: undo what this move did and start the terminals again where they were.
@@ -478,17 +601,18 @@ export class Mover {
       await rename(tmp, to);
       return;
     }
+    const delays = this.d.renameDelaysMs ?? RENAME_DELAYS_MS;
     for (let i = 0; ; i++) {
       try {
         await rename(from, to);
         return;
       } catch (err) {
         const code = errCode(err);
-        if (!['EBUSY', 'EPERM', 'EACCES'].includes(code) || i >= RENAME_DELAYS_MS.length || signal.aborted) {
+        if (!['EBUSY', 'EPERM', 'EACCES'].includes(code) || i >= delays.length || signal.aborted) {
           if (['EBUSY', 'EPERM', 'EACCES'].includes(code)) throw new MoveError('in-use');
           throw err;
         }
-        await sleep(RENAME_DELAYS_MS[i]!);
+        await sleep(delays[i]!);
       }
     }
   }
