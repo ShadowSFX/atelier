@@ -15,7 +15,9 @@ desktop, as a systemd service of one account (`atelier-server`, `src/server`, AD
 - Checks: `npm run typecheck`, `npm run lint`, `npm test` (Vitest, `tests/unit`).
 - Build: `npm run build` (allowed for Claude in this repo). E2E: `npm run build && npm run e2e` (Playwright drives the
   built app with a throwaway profile via `ATELIER_USER_DATA`; `window.__atelier` exposes terminal text because WebGL
-  draws on a canvas). `ATELIER_E2E_CLAUDE=1 npm run e2e` also runs two real Claude Code sessions through the hub
+  draws on a canvas). Every Vitest/Playwright run points TEMP/TMP/TMPDIR at one folder of its own and removes it at the
+  end (`tests/tmp-root.ts`, global setup): tests make their folders with `mkdtempSync(join(tmpdir(), …))`.
+  `ATELIER_E2E_CLAUDE=1 npm run e2e` also runs two real Claude Code sessions through the hub
   (uses the API). Note: the app asks before closing terminals that run programs; tests destroy the window instead.
 - Packaged check: `npm run dist:win`, then `ATELIER_PACKAGED_EXE=release/win-unpacked/Atelier.exe npx playwright test
   tests/e2e/packaged.spec.ts` (drives the packaged app from outside: its fuses refuse a main-process debugger).
